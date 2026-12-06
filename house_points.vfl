@@ -27,38 +27,65 @@ for (int pr = 0; pr < nprimitives(0); pr++) {
     setpointattrib(0, "file", pt, fname);
     setpointattrib(0, "lot_id", pt, lot);
     setpointattrib(0, "W", pt, W); setpointattrib(0, "setback", pt, sb);
-    // ---------- 3 security cameras per house (wide 110 deg HFOV, mounted 2.2-3 m above what they stand over) ----------
-    // house-local mount points: x along the facade, y up, z out of the facade; then into world with the house basis
+    // ---------- 3 security cameras per house, each AIMED AT A TARGET (works for raised entries and any slope) ----------
+    // house-local mount points: x along the facade, y up (from the house base P.y), z out of the facade.
+    // Targets are world points at person height on the sidewalk (lot front = sidewalk inner edge; sidewalk centre = fm + f*SWK/2):
+    //   cam_door    beside the door under the porch ceiling -> the sidewalk at the foot of the stairs (sees landing, stairs, sidewalk, street)
+    //   cam_garage  over the garage -> the sidewalk / apron in front of it
+    //   cam_corner  facade corner nearer the door -> down the sidewalk toward the neighbours (sees facades, sidewalk, parked cars)
     float dx0 = point(1, "door_x0", proto), dx1 = point(1, "door_x1", proto), dy0 = point(1, "door_y0", proto), dy1 = point(1, "door_y1", proto);
     float gx0 = point(1, "garage_x0", proto), gx1 = point(1, "garage_x1", proto), gtop = point(1, "garage_top", proto);
+    float SWK = chf("sidewalk_w");
     string names[] = array("cam_door", "cam_garage", "cam_corner");
-    vector loc[], dirs[];
+    float hfovs[] = array(110.0, 110.0, 90.0);
+    vector loc[], tgt[];
     float dc = (dx0 + dx1) * 0.5;
-    append(loc, set(dc, dy0 + clamp(dy1 - dy0 - 0.15, 2.0, 2.8), 0.45));                       // under the porch ceiling, just below the door head
-    append(dirs, set(0, -sin(radians(25)), cos(radians(25))));                                 // out to the stoop + street
+    float side = dc < W * 0.5 ? -1 : 1;                                                         // the side the door is on
+    float doorx = side < 0 ? dx1 + 0.12 : dx0 - 0.12;                                          // beside the door, on the inner side
+    append(loc, set(doorx, dy0 + clamp(dy1 - dy0 + 0.1, 2.1, 2.6), 0.3));
+    append(tgt, fm + hxa * (dc - W * 0.5) + f * (SWK * 0.4));                                  // foot of the stairs on the sidewalk
     if (gx1 > gx0) {
-        append(loc, set((gx0 + gx1) * 0.5, clamp(gtop + 0.35, 2.2, 3.0), 0.8));                  // over the garage, clear of its hood
-        append(dirs, set(0, -sin(radians(30)), cos(radians(30))));
-    } else { append(loc, set(W * 0.5, 2.8, 0.25)); append(dirs, set(0, -sin(radians(25)), cos(radians(25)))); }
-    float side = dc < W * 0.5 ? -1 : 1;                                                         // the corner nearer the door
-    append(loc, set(side < 0 ? 0.2 : W - 0.2, 2.8, 0.25));
-    float yaw = radians(40) * side, pit = radians(20);
-    append(dirs, set(sin(yaw) * cos(pit), -sin(pit), cos(yaw) * cos(pit)));                    // angled along the sidewalk
+        float gc = (gx0 + gx1) * 0.5;
+        append(loc, set(gc, clamp(gtop + 0.35, 2.2, 3.0), 0.8));
+        append(tgt, fm + hxa * (gc - W * 0.5) + f * (SWK * 0.6));
+    } else {
+        append(loc, set(W * 0.5, 2.8, 0.25));
+        append(tgt, fm + f * (SWK * 0.6));
+    }
+    append(loc, set(side < 0 ? 0.2 : W - 0.2, 3.0, 0.25));
+    append(tgt, fm + hxa * side * (W * 0.5 + 10.0) + f * (SWK + 2.0));                          // 10 m along, out over the kerb (clears flush neighbours)
+    // clear mounts tested against each variant's own geometry (library_cam_mounts.py), when the library has them
+    int cok = point(1, "cam_ok", proto);
+    string mnames[] = array("cam_door", "cam_garage", "cam_corner");
+    int bits[] = array(1, 2, 4);                                                                // no bit shifts in VEX
+    for (int c = 0; c < 3; c++) {
+        if ((cok / bits[c]) % 2 == 1) { vector m = point(1, mnames[c], proto); loc[c] = m; }
+    }
+    for (int c = 0; c < 3; c++) {                                                               // targets: ground + person height
+        vector t = tgt[c];
+        t.y = nb_height(t.x, t.z, hx, hz, hh, hr, tx, tz) + (c == 2 ? 1.2 : 0.9);
+        tgt[c] = t;
+    }
     // porch light: under the porch ceiling / over the door, warm, on at dusk and night
     vector pl = P + hxa * dc + up * (dy0 + clamp(dy1 - dy0 - 0.05, 2.0, 3.0)) + f * 0.6;
     int lp = addpoint(0, pl); setpointgroup(0, "porch_lights", lp, 1); setpointattrib(0, "lot_id", lp, lot);
     for (int c = 0; c < 3; c++) {
-        vector lp = loc[c], ld = dirs[c];
+        vector lp = loc[c];
         vector wp = P + hxa * lp.x + up * lp.y + f * lp.z;
-        vector wd = normalize(hxa * ld.x + up * ld.y + f * ld.z);
+        vector wd = normalize(tgt[c] - wp);
+        float pitch = asin(clamp(wd.y, -1.0, 1.0));                                             // keep between 10 and 55 deg down
+        float pc = clamp(pitch, radians(-55.0), radians(-10.0));
+        vector hd = normalize(set(wd.x, 0, wd.z));
+        wd = hd * cos(pc) + up * sin(pc);
         vector zc = -wd, xc = normalize(cross(up, zc)), yc = cross(zc, xc);                     // USD cameras look down -Z
         int cp = addpoint(0, wp);
         setpointgroup(0, "sec_cams", cp, 1);
         setpointattrib(0, "orient", cp, quaternion(set(xc, yc, zc)));
         setpointattrib(0, "cam_name", cp, names[c]);
+        setpointattrib(0, "cam_target", cp, tgt[c]);                                            // re-aim target for cam_check
         setpointattrib(0, "lot_id", cp, lot);
-        setpointattrib(0, "hfov_deg", cp, 110.0);
-        setpointattrib(0, "focal_mm", cp, 18.0 / tan(radians(55.0)));                            // 36 mm aperture -> 110 deg
+        setpointattrib(0, "hfov_deg", cp, hfovs[c]);
+        setpointattrib(0, "focal_mm", cp, 18.0 / tan(radians(hfovs[c] * 0.5)));                 // 36 mm aperture
     }
     setpointgroup(0, "house_pts", pt, 1);
 }

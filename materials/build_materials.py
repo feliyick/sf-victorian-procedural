@@ -1,5 +1,12 @@
 # Generates house_materials.mtlx (MaterialX 1.38, procedural, no textures / no UVs)
-import itertools
+#   python build_materials.py <out.mtlx> [--isaac]
+# --isaac: the Isaac Sim variant (fed to build_mdl.py; Karma keeps the plain file). RTX lights the shallow room box
+# behind each window like a lit wall, so by day flat windows read as painted panels; the variant darkens the room's
+# base colour to stand in for a deep, dim interior (night glow unchanged), and makes sheer curtains thin transmission
+# instead of cutout opacity (RTX real-time renders fractional cutouts as solid), and gives dark-painted lit rooms a
+# minimum night glow (45%) so whole houses don't go black from a distance.
+import itertools, sys
+ISAAC = '--isaac' in sys.argv
 lines = []
 uid = itertools.count()
 
@@ -116,14 +123,18 @@ material('glass_dark', base_color=C(0.008, 0.008, 0.009), base=F(1.0), specular=
 section('curtains, blinds, rooms, plants (colours come from the window_dressing node)')
 material('curtain', base_color=cd, specular=F(0.1), specular_roughness=F(0.8), sheen=F(0.6), sheen_color=C(1, 1, 1),
          thin_walled=('boolean', 'true'))
-material('curtain_sheer', base_color=cd, specular=F(0.05), specular_roughness=F(0.9), sheen=F(0.4),
-         opacity=C(0.55, 0.55, 0.55), thin_walled=('boolean', 'true'))
+if ISAAC:   # RTX real-time treats cutout opacity as on/off (0.55 -> solid); thin transmission lets the room show through
+    material('curtain_sheer', base_color=cd, specular=F(0.05), specular_roughness=F(0.9), sheen=F(0.4),
+             transmission=F(0.6), transmission_color=cd, thin_walled=('boolean', 'true'))
+else:
+    material('curtain_sheer', base_color=cd, specular=F(0.05), specular_roughness=F(0.9), sheen=F(0.4),
+             opacity=C(0.55, 0.55, 0.55), thin_walled=('boolean', 'true'))
 lit = node('geompropvalue', 'float', 'roomlit', geomprop=('string', 'lit'), default=F(1.0))
 glow_t = node('geompropvalue', 'float', 'glowt', geomprop=('string', 'glow_t'), default=F(0.5))
 glow_t = mul(glow_t, glow_t)                                                                # most rooms warm, a few whiter
 cd_lum = node('dotproduct', 'float', 'cdlum', in1=node('convert', 'vector3', 'cdvec', **{'in': cd}), in2=V(0.3, 0.55, 0.15))
-room_glow = cmul(mixc((1.0, 0.93, 0.82), (1.0, 0.58, 0.26), glow_t), mul(mul(lit, 1.4), clamp01(mul(cd_lum, 14.0))))   # floor / sides / shades glow by their own tone                     # warm incandescent interior, only where lit = 1
-material('room', base_color=cd, specular=F(0.05), specular_roughness=F(1.0),
+room_glow = cmul(mixc((1.0, 0.93, 0.82), (1.0, 0.58, 0.26), glow_t), mul(mul(lit, 1.4), node('max', 'float', 'glowfloor', in1=clamp01(mul(cd_lum, 14.0)), in2=F(0.45)) if ISAAC else clamp01(mul(cd_lum, 14.0))))   # floor / sides / shades glow by their own tone                     # warm incandescent interior, only where lit = 1
+material('room', base_color=cmul(cd, 0.22) if ISAAC else cd, specular=F(0.05), specular_roughness=F(1.0),
          emission=F(1.0), emission_color=room_glow)     # always on: the sun drowns it by day, it carries the night          # the Dusk look turns emission up: lit rooms
 material('plant', base_color=cd, specular=F(0.3), specular_roughness=F(0.5), subsurface=F(0.2),
          subsurface_color=cd, thin_walled=('boolean', 'true'))
@@ -233,6 +244,6 @@ xml = ['<?xml version="1.0"?>',
        '     Paint colours come from the displayColor primvar written by the paint SOP. -->',
        '<materialx version="1.38">'] + lines + ['</materialx>']
 import sys
-out_name = sys.argv[1] if len(sys.argv) > 1 else 'house_materials.mtlx'
+out_name = ([v for v in sys.argv[1:] if not v.startswith('--')] or ['house_materials.mtlx'])[0]
 open(out_name, 'w').write('\n'.join(xml) + '\n')
 print('materials:', materials, ' nodes:', next(uid))

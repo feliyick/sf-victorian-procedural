@@ -22,7 +22,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
 ap.add_argument('--seed', type=int, default=4)
 ap.add_argument('--out', default=None)
-ap.add_argument('--mtlx', default=os.path.join(HERE, 'materials', 'house_materials_v16.mtlx'))
+ap.add_argument('--mtlx', default=os.path.join(HERE, 'materials', 'house_materials_v16_isaac.mtlx'),
+                help='the MaterialX the MDL was generated from (build_materials.py --isaac: dimmer room boxes, sheer as transmission)')
 ap.add_argument('--mdl', default=os.path.join(HERE, 'materials', 'mdl_isaac'),
                 help='Isaac-compatible MDL (materials/build_mdl.py --no-support --isaac-compat, MaterialX 1.39.5)')
 ap.add_argument('--room-glow', type=float, default=300.0, help='night room (window interior) emission in Isaac (Isaac test: 200-400 warm, 2000 clips)')
@@ -66,7 +67,8 @@ os.makedirs(OUT)
 
 CLASS_IDS = {'background': 0, 'wall': 1, 'window': 2, 'door': 3, 'garage': 4, 'bay': 5, 'stairs': 6, 'porch': 7, 'roof': 8,
              'ornament': 9, 'house_number': 10, 'road': 11, 'sidewalk': 12, 'vegetation': 13, 'street_furniture': 14,
-             'distant_building': 15, 'doorbell': 16, 'terrain': 0}
+             'distant_building': 15, 'doorbell': 16, 'terrain': 0,
+             'car': 17, 'trash_bin': 18, 'fire_hydrant': 19, 'road_marking': 20, 'driveway': 21}
 def label(prim, cls, taxonomy='class'):
     # Isaac reads both forms. Labels inherit down the tree and Replicator joins them ("bay,window"), so class labels go
     # on LEAF meshes only, and which-house goes in its own taxonomy ("house"), never mixed into "class".
@@ -87,7 +89,7 @@ ATTRS = 'P N Cd width base_brick base_top glow_t lamp_on lit skycol semantic_id 
 OBJ = re.compile(r'^([a-z_]+?)(?:_(\d{3}))?$')
 
 # ---------------------------------------------------------------- 1. house variant assets (only those used)
-hp = geo.node('house_points').geometry()
+hp = (geo.node('cam_check') or geo.node('house_points')).geometry()   # cam_check: cameras re-mounted where a neighbour blocks them
 hgrp = hp.findPointGroup('house_pts')
 houses = [(pt.attribValue('lot_id'), pt.attribValue('file'), pt.position(), pt.attribValue('orient')) for pt in hgrp.points()]
 used = sorted({f for _, f, _, _ in houses})
@@ -99,47 +101,64 @@ lop.parm('soppath').set(fsop.path())
 for k, v in (('enable_pathprefix', 1), ('pathprefix', '/house'), ('enable_partitionattribs', 1), ('partitionattribs', 'material'),
              ('enable_attribs', 1), ('attribs', ATTRS)):
     lop.parm(k).set(v)
-new_assets = 0
-for f in used:
-    if os.path.exists(os.path.join(SHARED, 'houses', f.replace('.bgeo.sc', '.usd'))): continue   # already exported by another seed
-    new_assets += 1
-    fsop.parm('file').set(lib + f)
+def export_asset(src_file, dst_file, root):
+    """one library .bgeo.sc -> a self-contained USD asset: /<root>, labelled leaf meshes, its own MDL looks bound inside"""
+    R = '/' + root
+    lop.parm('pathprefix').set(R)
+    fsop.parm('file').set(src_file)
     flat = lop.stage().Flatten()
     st = Usd.Stage.Open(flat)
-    hroot = st.GetPrimAtPath('/house')
-    if not hroot:                                  # SOP Import may nest under its own prim; find the /house root
-        raise SystemExit('no /house in %s' % f)
-    fix_subsets(st, '/house')
+    hroot = st.GetPrimAtPath(R)
+    if not hroot:
+        raise SystemExit('no %s in %s' % (R, src_file))
+    fix_subsets(st, R)
     Usd.ModelAPI(hroot).SetKind(Kind.Tokens.component)
     for p in Usd.PrimRange(hroot):
         if p.GetTypeName() == 'Xform' and p != hroot:
             m = OBJ.match(p.GetName())
             if m and m.group(1) in CLASS_IDS: Usd.ModelAPI(p).SetKind(Kind.Tokens.subcomponent)
         elif p.GetTypeName() in ('Mesh', 'BasisCurves'):
-            # the class of a mesh = its nearest named ancestor (door_300/geo -> door, bay_100/window_201/geo -> window)
+            # the class of a mesh = its nearest named ancestor (door_300/geo -> door, car_000/geo -> car)
             q = p.GetParent()
             while q and q != hroot:
                 m = OBJ.match(q.GetName())
                 if m and m.group(1) in CLASS_IDS: label(p, m.group(1)); break
                 q = q.GetParent()
-    UsdGeom.Scope.Define(st, '/house/Looks')
+    UsdGeom.Scope.Define(st, R + '/Looks')
     made = {}
     for p in Usd.PrimRange(hroot):
         if p.GetTypeName() == 'GeomSubset' and p.GetName().startswith('material_'):
             mat = p.GetName()[len('material_'):]
             if mat not in MDL: continue
             if mat not in made:
-                made[mat] = mdl_material(st, '/house/Looks/' + mat, mat, '../materials/mdl/')
+                made[mat] = mdl_material(st, R + '/Looks/' + mat, mat, '../materials/mdl/')
                 if mat == 'room' and ROOM_EMISSION:              # lit rooms behind the glass read at night in Isaac
-                    UsdShade.Shader(st.GetPrimAtPath('/house/Looks/room/Shader')).CreateInput(   # asset default = dusk level;
-                        ROOM_EMISSION, Sdf.ValueTypeNames.Float).Set(a.room_glow * 0.6)          # plain builds vary it per variant
+                    UsdShade.Shader(st.GetPrimAtPath(R + '/Looks/room/Shader')).CreateInput(   # asset default = dusk level;
+                        ROOM_EMISSION, Sdf.ValueTypeNames.Float).Set(a.room_glow * 0.6)        # plain builds vary it per variant
             UsdShade.MaterialBindingAPI.Apply(p).Bind(made[mat])
     src = st.Flatten()
-    lay = Sdf.Layer.CreateNew(os.path.join(SHARED, 'houses', f.replace('.bgeo.sc', '.usd')))
-    Sdf.CopySpec(src, '/house', lay, '/house')
-    lay.defaultPrim = 'house'
+    lay = Sdf.Layer.CreateNew(dst_file)
+    Sdf.CopySpec(src, R, lay, R)
+    lay.defaultPrim = root
     lay.pseudoRoot.SetInfo('upAxis', 'Y'); lay.pseudoRoot.SetInfo('metersPerUnit', 1.0)
     lay.Save()
+new_assets = 0
+for f in used:
+    if os.path.exists(os.path.join(SHARED, 'houses', f.replace('.bgeo.sc', '.usd'))): continue   # already exported by another seed
+    new_assets += 1
+    export_asset(lib + f, os.path.join(SHARED, 'houses', f.replace('.bgeo.sc', '.usd')), 'house')
+# street props (street_kit.py: cars, hydrants, bins) placed by street_dress: same treatment, shared across seeds
+pg = geo.node('OUT_PROPS').geometry() if geo.node('OUT_PROPS') else None
+props = []
+for gname in ('car_pts', 'hydrant_pts', 'bin_pts'):
+    grp = pg.findPointGroup(gname) if pg else None
+    if grp: props += [(pt.attribValue('prop_file'), pt.position(), pt.attribValue('orient'), [gname]) for pt in grp.points()]
+libp = hou.text.expandString('$HIP/library/props/')
+os.makedirs(os.path.join(SHARED, 'props'), exist_ok=True)
+for f in sorted({f for f, *_ in props}):
+    dst = os.path.join(SHARED, 'props', f.replace('.bgeo.sc', '.usd'))
+    if not os.path.exists(dst) or os.path.getmtime(dst) < os.path.getmtime(libp + f):
+        export_asset(libp + f, dst, 'prop')
 print('house assets: %d variants used, %d newly exported (%.0fs)' % (len(used), new_assets, time.time() - t0), flush=True)
 
 # ---------------------------------------------------------------- 2. ground, streets, gardens, parks, trees (one SOP stream)
@@ -180,8 +199,11 @@ yd.parm('snippet').set('if (!inprimgroup(0, "yards", @primnum)) { removeprim(0, 
                        'int pts[] = primpoints(0, @primnum); foreach (int p; pts) { vector P = point(0, "P", p); setpointattrib(0, "P", p, P + {0, 0.08, 0}); }')
 # streets: sidewalk / kerb / hill road from OUT_STREETS
 sw = tmp.createNode('attribwrangle', 'streets'); sw.setInput(0, geo.node('OUT_STREETS')); sw.parm('class').set(1)
-sw.parm('snippet').set('s@path = "World/content/streets/" + (inprimgroup(0, "kerb", @primnum) ? "kerb" : (inprimgroup(0, "sidewalk", @primnum) ? "sidewalk" : "road")) + "/geo";\n'
-                       'v@Cd = s@material == "sidewalk" ? {0.55, 0.54, 0.51} : (s@material == "granite" ? {0.42, 0.42, 0.40} : {0.06, 0.06, 0.065});')
+sw.parm('snippet').set('string part = "road";\n'
+                       'string parts[] = array("kerb", "sidewalk", "driveway", "markings", "tree_well");\n'
+                       'foreach (string g; parts) if (inprimgroup(0, g, @primnum)) part = g;\n'
+                       's@path = "World/content/streets/" + part + "/geo";\n'
+                       'if (length(v@Cd) < 1e-6) v@Cd = s@material == "sidewalk" ? {0.36, 0.35, 0.33} : (s@material == "granite" ? {0.42, 0.42, 0.40} : {0.06, 0.06, 0.065});')
 # trees: one tree prototype (trunk + crown) instanced onto every garden tree point
 TREE = r'''
 int nu = 12, nv = 8, ids2[];
@@ -197,8 +219,10 @@ for (int k = 0; k < 6; k++) { int q = addprim(0, "poly", tb[k], tt[k], tt[(k + 1
 for (int pr = 0; pr < nprimitives(0); pr++) setprimattrib(0, "path", pr, "geo");
 '''
 proto = tmp.createNode('attribwrangle', 'tree_proto'); proto.parm('class').set(0); proto.parm('snippet').set(TREE)
-tpts = tmp.createNode('attribwrangle', 'tree_points'); tpts.setInput(0, geo.node('OUT_PLAN')); tpts.parm('class').set(2)
-tpts.parm('snippet').set('if (!inpointgroup(0, "trees", @ptnum)) { removepoint(0, @ptnum); return; }\n'
+tsrc = tmp.createNode('merge', 'tree_sources'); tsrc.setInput(0, geo.node('OUT_PLAN'))
+if geo.node('OUT_STREET_TREES'): tsrc.setInput(1, geo.node('OUT_STREET_TREES'))       # street trees in sidewalk wells
+tpts = tmp.createNode('attribwrangle', 'tree_points'); tpts.setInput(0, tsrc); tpts.parm('class').set(2)
+tpts.parm('snippet').set('if (!inpointgroup(0, "trees", @ptnum) && !inpointgroup(0, "street_trees", @ptnum)) { removepoint(0, @ptnum); return; }\n'
                          'v@scale = set(@pscale, f@tree_h * 0.45, @pscale); @pscale = 1;')
 rmprims = tmp.createNode('attribwrangle', 'points_only'); rmprims.setInput(0, tpts); rmprims.parm('class').set(1)
 rmprims.parm('snippet').set('removeprim(0, @primnum, 0);')
@@ -246,7 +270,9 @@ for lay_src, path in ((ground_layer, '/World/content/ground'), (ground_layer, '/
         Sdf.CopySpec(lay_src, path, root, path)
 fix_subsets(sc, '/World/content')
 for path, cls in (('/World/content/ground/road', 'road'), ('/World/content/streets/road', 'road'), ('/World/content/streets/sidewalk', 'sidewalk'),
-                  ('/World/content/streets/kerb', 'sidewalk'), ('/World/content/gardens', 'vegetation'), ('/World/content/parks', 'vegetation'),
+                  ('/World/content/streets/kerb', 'sidewalk'), ('/World/content/streets/driveway', 'driveway'),
+                  ('/World/content/streets/markings', 'road_marking'), ('/World/content/streets/tree_well', 'vegetation'),
+                  ('/World/content/gardens', 'vegetation'), ('/World/content/parks', 'vegetation'),
                   ('/World/content/trees', 'vegetation'), ('/World/content/street_lamps', 'street_furniture')):
     p = sc.GetPrimAtPath(path)
     if not p: continue
@@ -264,6 +290,16 @@ for lot, f, P, q in houses:
     x.GetPrim().SetInstanceable(not (not a.instance_houses))                   # houses sharing a variant share one prototype
     x.GetPrim().CreateAttribute('sfh:lot_id', Sdf.ValueTypeNames.Int).Set(int(lot))
     label(x.GetPrim(), 'house_%04d' % lot, taxonomy='house')       # which house, as its own taxonomy
+UsdGeom.Xform.Define(sc, '/World/content/props')
+nprops = {}
+for f, P, q, groups in props:
+    kind = 'cars' if 'car_pts' in groups else ('hydrants' if 'hydrant_pts' in groups else 'bins')
+    k = nprops.get(kind, 0); nprops[kind] = k + 1
+    x = UsdGeom.Xform.Define(sc, '/World/content/props/%s/%s_%04d' % (kind, kind[:-1], k))
+    rot = hou.Quaternion(q[0], q[1], q[2], q[3]).extractRotationMatrix3()
+    x.AddTransformOp().Set(Gf.Matrix4d(*[rot.at(0, c) for c in range(3)], 0, *[rot.at(1, c) for c in range(3)], 0,
+                                       *[rot.at(2, c) for c in range(3)], 0, P[0], P[1], P[2], 1))
+    x.GetPrim().GetReferences().AddReference('../props/' + f.replace('.bgeo.sc', '.usd'))
 # materials: the .mtlx, and a binding over on every material subset (authored here in the root layer)
 # everything that is not a house (ground, streets, tree/lamp prototypes) binds to scene-level MDL looks; house
 # subsets live inside instances, so Traverse() never visits them (their looks are inside each asset)
@@ -287,8 +323,10 @@ for pt in hp.findPointGroup('sec_cams').points():
     cam.AddTransformOp().Set(m)
     cam.CreateFocalLengthAttr(pt.attribValue('focal_mm')); cam.CreateHorizontalApertureAttr(36.0); cam.CreateVerticalApertureAttr(20.25)
     cam.CreateClippingRangeAttr(Gf.Vec2f(0.05, 2000))
-    cam.GetPrim().CreateAttribute('sfh:hfov_deg', Sdf.ValueTypeNames.Float).Set(110.0)
+    cam.GetPrim().CreateAttribute('sfh:hfov_deg', Sdf.ValueTypeNames.Float).Set(pt.attribValue('hfov_deg'))
     cam.GetPrim().CreateAttribute('sfh:mount', Sdf.ValueTypeNames.String).Set(nm)
+    if hp.findPointAttrib('cam_clear_m'):
+        cam.GetPrim().CreateAttribute('sfh:clear_view_m', Sdf.ValueTypeNames.Float).Set(pt.attribValue('cam_clear_m'))
     cams.append(cpath)
 # close-up cameras: straight at a few houses' facades from across the street, eye height (window glow, detail checks)
 for lot, f, P, q in houses:
@@ -364,7 +402,7 @@ chk = Usd.Stage.Open(scene_path)
 bc = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
 rng = bc.ComputeWorldBound(chk.GetPrimAtPath('/World/content')).ComputeAlignedRange()
 size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs)   # this seed's own files only
-man = {'seed': a.seed, 'houses': len(houses), 'house_variants': len(used), 'security_cameras': len(cams),
+man = {'seed': a.seed, 'houses': len(houses), 'house_variants': len(used), 'security_cameras': len(cams), 'props': nprops,
        'native_instances': sum(1 for p in chk.Traverse() if p.IsInstance()), 'prototypes': len(chk.GetPrototypes()),
        'prims_composed': sum(1 for _ in chk.Traverse()), 'materials': 'MDL (MaterialX 1.39.5 --isaac-compat)',
        'street_lamps': len(lamp_lights), 'porch_lights': len(porch_lights),

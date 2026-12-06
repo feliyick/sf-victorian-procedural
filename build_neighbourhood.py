@@ -44,6 +44,9 @@ PARMS = [
     ('sidewalk_w', 'Sidewalk Width', 3.0, (1.5, 6), 'SF sidewalks ~ 3 m (10 ft)'),
     ('kerb_h', 'Kerb Height', 0.15, (0.05, 0.3), ''),
     ('lamp_spacing', 'Street Lamp Spacing', 28.0, (0, 80), 'metres between lamps along each sidewalk (0 = none)'),
+    ('car_density', 'Parked Cars', 0.65, (0, 1), 'chance each free parking space along a kerb has a car'),
+    ('street_trees', 'Street Trees', 0.55, (0, 1), 'chance of a street tree (in a sidewalk well) every ~8 m'),
+    ('bin_chance', 'Bins Out', 0.35, (0, 1), 'share of houses with their three bins out at the kerb'),
 ]
 INTS = {'seed', 'hills'}
 
@@ -80,9 +83,14 @@ out = geo.createNode('null', 'OUT_PLAN'); out.setInput(0, lay)
 hp = geo.createNode('attribwrangle', 'house_points')         # where each library house goes
 hp.parm('class').set(0); hp.parm('snippet').set(open(os.path.join(HERE, 'house_points.vfl')).read())
 hp.setInput(0, out); hp.setInput(1, libsop)
+hptg = hp.parmTemplateGroup(); hptg.append(hou.FloatParmTemplate('sidewalk_w', 'sidewalk_w', 1)); hp.setParmTemplateGroup(hptg)
+hp.parm('sidewalk_w').setExpression('ch("../NB_CONTROLS/sidewalk_w")')    # camera targets sit on the sidewalk
+cc = geo.createNode('python', 'cam_check')                   # security cameras: re-mount any whose view a neighbour blocks
+cc.parm('python').set(open(os.path.join(HERE, 'cam_check.py')).read())
+cc.setInput(0, hp)
 hk = geo.createNode('python', 'houses_packed')               # packed disk prims = instanced houses
 hk.parm('python').set(open(os.path.join(HERE, 'houses_packed.py')).read())
-hk.setInput(0, hp)
+hk.setInput(0, cc)
 outh = geo.createNode('null', 'OUT_HOUSES'); outh.setInput(0, hk)
 strs = geo.createNode('attribwrangle', 'sf_streets')          # sidewalks, kerbs, the curving hill road
 strs.parm('class').set(0); strs.parm('snippet').set(open(os.path.join(HERE, 'sf_streets.vfl')).read())
@@ -91,9 +99,23 @@ sptg = strs.parmTemplateGroup()
 for nm in ('sidewalk_w', 'kerb_h', 'street_w', 'lamp_spacing'): sptg.append(hou.FloatParmTemplate(nm, nm, 1))
 strs.setParmTemplateGroup(sptg)
 for nm in ('sidewalk_w', 'kerb_h', 'street_w', 'lamp_spacing'): strs.parm(nm).setExpression('ch("../NB_CONTROLS/%s")' % nm)
-keep = geo.createNode('blast', 'streets_only'); keep.setInput(0, strs)   # keep only the new street faces
-keep.parm('group').set('sidewalk kerb road_ribbon'); keep.parm('negate').set(1)
-lamps = geo.createNode('blast', 'lamps_only'); lamps.setInput(0, strs)        # lamp points (no prims)
+dress = geo.createNode('attribwrangle', 'street_dress')       # driveways, markings, tree wells, car / hydrant / bin points
+dress.parm('class').set(0); dress.parm('snippet').set(open(os.path.join(HERE, 'street_dress.vfl')).read())
+dress.setInput(0, strs); dress.setInput(1, cc); dress.setInput(2, libsop)
+dtg = dress.parmTemplateGroup()
+for nm in ('sidewalk_w', 'kerb_h', 'car_density', 'street_trees', 'bin_chance'): dtg.append(hou.FloatParmTemplate(nm, nm, 1))
+dtg.append(hou.IntParmTemplate('seed', 'seed', 1))
+dress.setParmTemplateGroup(dtg)
+for nm in ('sidewalk_w', 'kerb_h', 'car_density', 'street_trees', 'bin_chance', 'seed'): dress.parm(nm).setExpression('ch("../NB_CONTROLS/%s")' % nm)
+keep = geo.createNode('blast', 'streets_only'); keep.setInput(0, dress)  # keep only the new street faces
+keep.parm('group').set('sidewalk kerb road_ribbon driveway markings tree_well'); keep.parm('negate').set(1)
+props = geo.createNode('blast', 'props_only'); props.setInput(0, dress)       # car / hydrant / bin points (no prims)
+props.parm('grouptype').set(3); props.parm('group').set('car_pts hydrant_pts bin_pts'); props.parm('negate').set(1); props.parm('removegrp').set(0)
+outp = geo.createNode('null', 'OUT_PROPS'); outp.setInput(0, props)
+strees = geo.createNode('blast', 'street_trees_only'); strees.setInput(0, dress)
+strees.parm('grouptype').set(3); strees.parm('group').set('street_trees'); strees.parm('negate').set(1); strees.parm('removegrp').set(0)
+outst = geo.createNode('null', 'OUT_STREET_TREES'); outst.setInput(0, strees)
+lamps = geo.createNode('blast', 'lamps_only'); lamps.setInput(0, dress)       # lamp points (no prims)
 lamps.parm('grouptype').set(3); lamps.parm('group').set('lamps'); lamps.parm('negate').set(1); lamps.parm('removegrp').set(0)
 outl = geo.createNode('null', 'OUT_LAMPS'); outl.setInput(0, lamps)
 outs = geo.createNode('null', 'OUT_STREETS'); outs.setInput(0, keep)
@@ -127,5 +149,5 @@ os.makedirs(os.path.dirname(jpath), exist_ok=True)
 json.dump(plan, open(jpath, 'w'))
 hg = outh.geometry()
 print(json.dumps({'hip': a.out, 'json': jpath, 'blocks': len(plan['blocks']), 'parks': len(plan['parks']),
-                  'lots': len(plan['lots']), 'houses': len(hg.prims()), 'street_faces': len(outs.geometry().prims()), 'street_errors': strs.errors(), 'house_errors': hk.errors() or hp.errors(),
+                  'lots': len(plan['lots']), 'houses': len(hg.prims()), 'street_faces': len(outs.geometry().prims()), 'street_errors': strs.errors() or dress.errors(), 'cars': len(outp.geometry().findPointGroup('car_pts').points()) if outp.geometry().findPointGroup('car_pts') else 0, 'street_trees': len(outst.geometry().points()), 'house_errors': hk.errors() or hp.errors(),
                   'contour_h': round(plan['contour_h'], 1)}))

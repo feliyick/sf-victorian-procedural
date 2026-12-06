@@ -1,8 +1,8 @@
 // =====================================================================
 // sf_streets  —  Attribute Wrangle, Run Over: Detail (input 0: sf_layout plan)   [SF neighbourhood, streets stage]
 // Street geometry around the plan, draped on the hills:
-//   * sidewalk  a raised band (sidewalk_w wide, kerb_h above the road) around every block and park,
-//               sampled every ~2 m so it follows the slope; s@material "sidewalk"
+//   * sidewalk  a raised band (sidewalk_w wide, kerb_h above the road) around every block and park, in ~1.5 m
+//               slabs (12 mm joints, each slab tinted; v@Cd) so it follows the slope; s@material "sidewalk"
 //   * kerb      the vertical granite face at the sidewalk's street edge; s@material "granite"
 //   * contour   the curving hill road as an asphalt ribbon (road width = street_w - 2 sidewalks)
 // Faces carry s@material and the street semantic ids (11 road, 12 sidewalk) used by the label passes.
@@ -46,21 +46,27 @@ for (int pr = 0; pr < nprimitives(0) && pr < 20000; pr++) {
     int n = len(inner);
     for (int i = 0; i < n; i++) {
         vector a0 = inner[i], a1 = inner[(i + 1) % n], b0 = outer[i], b1 = outer[(i + 1) % n];
-        int steps = max(1, int(ceil(distance(b0, b1) / 2.0)));
+        int steps = max(1, int(ceil(distance(b0, b1) / 1.5)));          // SF slabs ~1.5 m
+        float jt = 0.006 / max(distance(a0, a1), 0.01);                  // half a 12 mm joint, as a fraction of the edge
         for (int s = 0; s < steps; s++) {
             float t0 = float(s) / steps, t1 = float(s + 1) / steps;
-            vector q[] = array(lerp(a0, a1, t0), lerp(a0, a1, t1), lerp(b0, b1, t1), lerp(b0, b1, t0));
-            // sidewalk top: ground + kerb height
+            vector q[] = array(lerp(a0, a1, t0 + jt), lerp(a0, a1, t1 - jt), lerp(b0, b1, t1 - jt), lerp(b0, b1, t0 + jt));
+            // sidewalk top: ground + kerb height; the joints between slabs show the dark ground underneath
             int sp[];
             foreach (vector v; q) append(sp, addpoint(0, set(v.x, nb_height(v.x, v.z, hx, hz, hh, hr, tx, tz) + KH, v.z)));
             int f = addprim(0, "poly", sp[0], sp[3], sp[2], sp[1]);
             setprimgroup(0, "sidewalk", f, 1); setprimattrib(0, "material", f, "sidewalk"); setprimattrib(0, "semantic_id", f, 12);
+            // each slab a little different (poured at different times); now and then a patched, darker one
+            float rs = rand(pr * 1009 + i * 97 + s);
+            vector slab = {0.66, 0.65, 0.62} * (0.92 + 0.12 * rand(pr * 31 + i * 7 + s * 3));
+            if (rs < 0.05) slab *= 0.82;
+            setprimattrib(0, "Cd", f, pow(slab, 2.2));
             // kerb face: from the sidewalk edge down to the road (+ a little below, so no gap on slopes)
             vector k0 = q[3], k1 = q[2];
             float y0 = nb_height(k0.x, k0.z, hx, hz, hh, hr, tx, tz), y1 = nb_height(k1.x, k1.z, hx, hz, hh, hr, tx, tz);
             int kb = addprim(0, "poly", addpoint(0, set(k0.x, y0 + KH, k0.z)), addpoint(0, set(k0.x, y0 - 0.1, k0.z)),
                                         addpoint(0, set(k1.x, y1 - 0.1, k1.z)), addpoint(0, set(k1.x, y1 + KH, k1.z)));
-            setprimgroup(0, "kerb", kb, 1); setprimattrib(0, "material", kb, "granite"); setprimattrib(0, "semantic_id", kb, 12);
+            setprimgroup(0, "kerb", kb, 1); setprimattrib(0, "material", kb, "granite"); setprimattrib(0, "semantic_id", kb, 12); setprimattrib(0, "Cd", kb, {0.42, 0.42, 0.40});
         }
     }
 }
@@ -111,6 +117,6 @@ for (int pr = 0; pr < nprimitives(0); pr++) {
     }
     for (int i = 0; i < n - 1; i++) {
         int f = addprim(0, "poly", L[i], L[i + 1], R[i + 1], R[i]);
-        setprimgroup(0, "road_ribbon", f, 1); setprimattrib(0, "material", f, "asphalt"); setprimattrib(0, "semantic_id", f, 11);
+        setprimgroup(0, "road_ribbon", f, 1); setprimattrib(0, "material", f, "asphalt"); setprimattrib(0, "semantic_id", f, 11); setprimattrib(0, "Cd", f, {0.06, 0.06, 0.065});   // explicit: prims without Cd turn white once merged
     }
 }
