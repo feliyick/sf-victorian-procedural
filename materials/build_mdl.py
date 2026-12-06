@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
 ap.add_argument('--mtlx', default=os.path.join(HERE, 'house_materials_v16.mtlx'))
 ap.add_argument('--out', default=os.path.join(HERE, 'mdl'))
+ap.add_argument('--no-support', action='store_true', help="don't ship MaterialX's MDL support modules (use the renderer's own, e.g. Isaac's)")
 a = ap.parse_args()
 
 import MaterialX as mx
@@ -67,7 +68,7 @@ for elem in mxgs.findRenderableElements(doc):
 src_mdl = os.path.join(libroot, 'libraries', 'mdl', 'materialx')
 dst_mdl = os.path.join(a.out, 'materialx')
 if os.path.isdir(dst_mdl): shutil.rmtree(dst_mdl)
-shutil.copytree(src_mdl, dst_mdl)
+if not a.no_support and os.path.isdir(src_mdl): shutil.copytree(src_mdl, dst_mdl)
 json.dump(index, open(os.path.join(a.out, 'materials.json'), 'w'), indent=1)
 print('MaterialX %s -> MDL: %d materials, %d failed %s; support modules: %d files'
-      % (mx.getVersionString(), len(index), len(fails), fails, len(os.listdir(dst_mdl))))
+      % (mx.getVersionString(), len(index), len(fails), fails, len(os.listdir(dst_mdl)) if os.path.isdir(dst_mdl) else 0))
