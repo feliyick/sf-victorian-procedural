@@ -42,7 +42,6 @@ if (prop == 0) {
 } else {                                                            // three wheelie bins (black / blue / green)
     vector bc[] = array({0.07, 0.07, 0.075}, {0.12, 0.32, 0.62}, {0.18, 0.42, 0.2});
     for (int q = 0; q < 3; q++) {
-        int n0 = nprimitives(0);
         float x = -0.96 + q * 0.64, y = 0;
         vector c = bc[q];
         lbox(set(x, y + 0.06, -0.34), set(x + 0.58, y + 0.98, 0.34), "garage", c);
@@ -50,14 +49,14 @@ if (prop == 0) {
         lbox(set(x + 0.05, y + 0.93, -0.44), set(x + 0.53, y + 0.97, -0.36), "garage", c * 0.8);
         hcyl(set(x + 0.02, y + 0.09, -0.3), set(x + 0.1, y + 0.09, -0.3), 0.09, 10, "iron", {0.05, 0.05, 0.05});
         hcyl(set(x + 0.48, y + 0.09, -0.3), set(x + 0.56, y + 0.09, -0.3), 0.09, 10, "iron", {0.05, 0.05, 0.05});
-        for (int pr = n0; pr < nprimitives(0); pr++) setprimattrib(0, "bin", pr, q + 1);
     }
 }
 '''
 # object paths in their own node (a detail wrangle cannot loop over the prims it is still creating); relative paths,
 # so the asset can be referenced anywhere
 REL = ('int p = chi("../kit/prop");\n'
-       's@path = p == 0 ? "car_000/geo" : (p == 1 ? "fire_hydrant_000/geo" : sprintf("trash_bin_%03d/geo", i@bin - 1));\n'
+       'int bin = clamp(int(floor((v@P.x + 0.96) / 0.64)), 0, 2);    // which of the three bins (by position along x)\n'
+       's@path = p == 0 ? "car_000/geo" : (p == 1 ? "fire_hydrant_000/geo" : sprintf("trash_bin_%03d/geo", bin));\n'
        'i@semantic_id = p == 0 ? 17 : (p == 1 ? 19 : 18);')
 
 hou.hipFile.clear(suppress_save_prompt=True)

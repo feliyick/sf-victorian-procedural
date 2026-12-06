@@ -75,6 +75,9 @@ for elem in mxgs.findRenderableElements(doc):
         if re.search(r'mxp_retroreflective:\s*true', code):
             raise SystemExit('%s needs retroreflective = true, which Isaac 6.2 cannot express' % name)
         code = re.sub(r'mxp_retroreflective:\s*false,\s*', '', code)
+    # stable parameter name for the room's emission strength: the generated name (room_shader_92_emission) changes whenever
+    # the network changes, and exporters override it per time of day
+    code = re.sub(r'\b%s_shader_\d+_emission\b' % name, '%s_emission' % name, code)
     m = re.search(r'export\s+material\s+(\w+)\s*\(', code)
     sub = m.group(1) if m else name
     open(os.path.join(a.out, name + '.mdl'), 'w').write(code)            # materialx/ sits beside it, so imports resolve

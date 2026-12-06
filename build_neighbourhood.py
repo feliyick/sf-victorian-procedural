@@ -47,6 +47,8 @@ PARMS = [
     ('car_density', 'Parked Cars', 0.65, (0, 1), 'chance each free parking space along a kerb has a car'),
     ('street_trees', 'Street Trees', 0.55, (0, 1), 'chance of a street tree (in a sidewalk well) every ~8 m'),
     ('bin_chance', 'Bins Out', 0.35, (0, 1), 'share of houses with their three bins out at the kerb'),
+    ('backdrop_r', 'Backdrop Radius', 2500.0, (0, 6000), 'terrain + far hills continue this far out (0 = no backdrop)'),
+    ('city_r', 'Distant City Radius', 1400.0, (0, 5000), 'hazy row-house blocks continue grid A this far out'),
 ]
 INTS = {'seed', 'hills'}
 
@@ -119,6 +121,17 @@ lamps = geo.createNode('blast', 'lamps_only'); lamps.setInput(0, dress)       # 
 lamps.parm('grouptype').set(3); lamps.parm('group').set('lamps'); lamps.parm('negate').set(1); lamps.parm('removegrp').set(0)
 outl = geo.createNode('null', 'OUT_LAMPS'); outl.setInput(0, lamps)
 outs = geo.createNode('null', 'OUT_STREETS'); outs.setInput(0, keep)
+bd = geo.createNode('attribwrangle', 'nb_backdrop')           # terrain beyond the map, far hills, distant city, Sutro Tower
+bd.parm('class').set(0); bd.parm('snippet').set(open(os.path.join(HERE, 'nb_backdrop.vfl')).read())
+bd.setInput(0, out)
+btg = bd.parmTemplateGroup()
+for nm in ('size', 'grid_a_deg', 'block_w', 'block_d', 'street_w', 'backdrop_r', 'city_r'): btg.append(hou.FloatParmTemplate(nm, nm, 1))
+btg.append(hou.IntParmTemplate('seed', 'seed', 1))
+bd.setParmTemplateGroup(btg)
+for nm in ('size', 'grid_a_deg', 'block_w', 'block_d', 'street_w', 'backdrop_r', 'city_r', 'seed'): bd.parm(nm).setExpression('ch("../NB_CONTROLS/%s")' % nm)
+bdk = geo.createNode('blast', 'backdrop_only'); bdk.setInput(0, bd)
+bdk.parm('group').set('bd_terrain bd_city bd_tower'); bdk.parm('negate').set(1)
+outb = geo.createNode('null', 'OUT_BACKDROP'); outb.setInput(0, bdk)
 out.setDisplayFlag(True); out.setRenderFlag(True)
 geo.layoutChildren()
 
@@ -150,4 +163,4 @@ json.dump(plan, open(jpath, 'w'))
 hg = outh.geometry()
 print(json.dumps({'hip': a.out, 'json': jpath, 'blocks': len(plan['blocks']), 'parks': len(plan['parks']),
                   'lots': len(plan['lots']), 'houses': len(hg.prims()), 'street_faces': len(outs.geometry().prims()), 'street_errors': strs.errors() or dress.errors(), 'cars': len(outp.geometry().findPointGroup('car_pts').points()) if outp.geometry().findPointGroup('car_pts') else 0, 'street_trees': len(outst.geometry().points()), 'house_errors': hk.errors() or hp.errors(),
-                  'contour_h': round(plan['contour_h'], 1)}))
+                  'contour_h': round(plan['contour_h'], 1), 'backdrop_errors': bd.errors(), 'backdrop_faces': len(outb.geometry().prims())}))

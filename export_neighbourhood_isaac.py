@@ -51,6 +51,7 @@ shutil.copy(a.mtlx, os.path.join(SHARED, 'materials', 'house_materials.mtlx'))
 if os.path.isdir(os.path.join(SHARED, 'materials', 'mdl')): shutil.rmtree(os.path.join(SHARED, 'materials', 'mdl'))
 shutil.copytree(a.mdl, os.path.join(SHARED, 'materials', 'mdl'))
 MDL = json.load(open(os.path.join(a.mdl, 'materials.json')))
+MDL_MTIME = max(os.path.getmtime(os.path.join(a.mdl, f)) for f in os.listdir(a.mdl))
 _m = re.search(r'float\s+(\w*_emission)\s*=', open(os.path.join(a.mdl, MDL['room']['module'])).read().split('export material room')[-1])
 ROOM_EMISSION = _m.group(1) if _m else None                      # e.g. room_shader_92_emission (a material parameter)
 def mdl_material(stage, path, mat, rel_mdl_dir):
@@ -118,6 +119,9 @@ def export_asset(src_file, dst_file, root):
             m = OBJ.match(p.GetName())
             if m and m.group(1) in CLASS_IDS: Usd.ModelAPI(p).SetKind(Kind.Tokens.subcomponent)
         elif p.GetTypeName() in ('Mesh', 'BasisCurves'):
+            # RTX skips back faces of single-sided meshes (Karma doesn't): the room box behind a flat window faces
+            # inward, so Isaac looked straight through it at the wall. Everything double-sided, like Karma.
+            if p.GetTypeName() == 'Mesh': UsdGeom.Mesh(p).CreateDoubleSidedAttr(True)
             # the class of a mesh = its nearest named ancestor (door_300/geo -> door, car_000/geo -> car)
             q = p.GetParent()
             while q and q != hroot:
@@ -144,7 +148,9 @@ def export_asset(src_file, dst_file, root):
     lay.Save()
 new_assets = 0
 for f in used:
-    if os.path.exists(os.path.join(SHARED, 'houses', f.replace('.bgeo.sc', '.usd'))): continue   # already exported by another seed
+    dst = os.path.join(SHARED, 'houses', f.replace('.bgeo.sc', '.usd'))
+    if os.path.exists(dst) and os.path.getmtime(dst) > max(os.path.getmtime(lib + f), MDL_MTIME, os.path.getmtime(__file__)):
+        continue                                   # exported by another seed, and nothing it depends on changed since
     new_assets += 1
     export_asset(lib + f, os.path.join(SHARED, 'houses', f.replace('.bgeo.sc', '.usd')), 'house')
 # street props (street_kit.py: cars, hydrants, bins) placed by street_dress: same treatment, shared across seeds
@@ -157,7 +163,7 @@ libp = hou.text.expandString('$HIP/library/props/')
 os.makedirs(os.path.join(SHARED, 'props'), exist_ok=True)
 for f in sorted({f for f, *_ in props}):
     dst = os.path.join(SHARED, 'props', f.replace('.bgeo.sc', '.usd'))
-    if not os.path.exists(dst) or os.path.getmtime(dst) < os.path.getmtime(libp + f):
+    if not os.path.exists(dst) or os.path.getmtime(dst) < max(os.path.getmtime(libp + f), MDL_MTIME, os.path.getmtime(__file__)):
         export_asset(libp + f, dst, 'prop')
 print('house assets: %d variants used, %d newly exported (%.0fs)' % (len(used), new_assets, time.time() - t0), flush=True)
 
@@ -244,7 +250,14 @@ for k, v in (('enable_partitionattribs', 1), ('partitionattribs', 'material'), (
              ('enable_packedhandling', 1), ('packedhandling', 'pointinstancer')):
     ll.parm(k).set(v)
 lamps_layer = ll.stage().Flatten()
-mg = tmp.createNode('merge'); [mg.setInput(i, n) for i, n in enumerate((keepg, yd, sw))]
+# backdrop (nb_backdrop): terrain beyond the map, far hills, distant city, Sutro Tower
+parts = [keepg, yd, sw]
+if geo.node('OUT_BACKDROP'):
+    bdw = tmp.createNode('attribwrangle', 'backdrop'); bdw.setInput(0, geo.node('OUT_BACKDROP')); bdw.parm('class').set(1)
+    bdw.parm('snippet').set('s@path = "World/content/backdrop/" + (inprimgroup(0, "bd_city", @primnum) ? "city" : '
+                            '(inprimgroup(0, "bd_tower", @primnum) ? "sutro_tower" : "terrain")) + "/geo";')
+    parts.append(bdw)
+mg = tmp.createNode('merge'); [mg.setInput(i, n) for i, n in enumerate(parts)]
 gl = hou.node('/stage').createNode('sopimport'); gl.parm('soppath').set(mg.path())
 for k, v in (('enable_pathprefix', 1), ('pathprefix', '/'), ('enable_partitionattribs', 1), ('partitionattribs', 'material'),
              ('enable_attribs', 1), ('attribs', ATTRS)):
@@ -265,6 +278,7 @@ world = UsdGeom.Xform.Define(sc, '/World'); sc.SetDefaultPrim(world.GetPrim()); 
 content = UsdGeom.Xform.Define(sc, '/World/content'); content.AddRotateXOp().Set(90.0)
 root = sc.GetRootLayer()
 for lay_src, path in ((ground_layer, '/World/content/ground'), (ground_layer, '/World/content/streets'), (ground_layer, '/World/content/gardens'),
+                      (ground_layer, '/World/content/backdrop'),
                       (ground_layer, '/World/content/parks'), (trees_layer, '/World/content/trees'), (lamps_layer, '/World/content/street_lamps')):
     if lay_src.GetPrimAtPath(path):
         Sdf.CopySpec(lay_src, path, root, path)
@@ -272,12 +286,16 @@ fix_subsets(sc, '/World/content')
 for path, cls in (('/World/content/ground/road', 'road'), ('/World/content/streets/road', 'road'), ('/World/content/streets/sidewalk', 'sidewalk'),
                   ('/World/content/streets/kerb', 'sidewalk'), ('/World/content/streets/driveway', 'driveway'),
                   ('/World/content/streets/markings', 'road_marking'), ('/World/content/streets/tree_well', 'vegetation'),
+                  ('/World/content/backdrop/terrain', 'terrain'), ('/World/content/backdrop/city', 'distant_building'),
+                  ('/World/content/backdrop/sutro_tower', 'distant_building'),
                   ('/World/content/gardens', 'vegetation'), ('/World/content/parks', 'vegetation'),
                   ('/World/content/trees', 'vegetation'), ('/World/content/street_lamps', 'street_furniture')):
     p = sc.GetPrimAtPath(path)
     if not p: continue
     for q in Usd.PrimRange(p):
         if q.GetTypeName() in ('Mesh', 'PointInstancer'): label(q, cls)
+for q in sc.Traverse():                                  # ground, streets, backdrop: double-sided like Karma (see export_asset)
+    if q.GetTypeName() == 'Mesh': UsdGeom.Mesh(q).CreateDoubleSidedAttr(True)
 UsdGeom.Xform.Define(sc, '/World/content/houses')
 for lot, f, P, q in houses:
     hpth = '/World/content/houses/house_%04d' % lot
@@ -322,7 +340,7 @@ for pt in hp.findPointGroup('sec_cams').points():
     m = Gf.Matrix4d(*[rot.at(0, c) for c in range(3)], 0, *[rot.at(1, c) for c in range(3)], 0, *[rot.at(2, c) for c in range(3)], 0, P[0], P[1], P[2], 1)
     cam.AddTransformOp().Set(m)
     cam.CreateFocalLengthAttr(pt.attribValue('focal_mm')); cam.CreateHorizontalApertureAttr(36.0); cam.CreateVerticalApertureAttr(20.25)
-    cam.CreateClippingRangeAttr(Gf.Vec2f(0.05, 2000))
+    cam.CreateClippingRangeAttr(Gf.Vec2f(0.05, 8000))   # the backdrop reaches ~2.5 km
     cam.GetPrim().CreateAttribute('sfh:hfov_deg', Sdf.ValueTypeNames.Float).Set(pt.attribValue('hfov_deg'))
     cam.GetPrim().CreateAttribute('sfh:mount', Sdf.ValueTypeNames.String).Set(nm)
     if hp.findPointAttrib('cam_clear_m'):
@@ -340,7 +358,7 @@ for lot, f, P, q in houses:
     cc = UsdGeom.Camera.Define(sc, '/World/content/cam_close_%04d' % lot)
     cc.AddTransformOp().Set(Gf.Matrix4d(xc[0], xc[1], xc[2], 0, yc[0], yc[1], yc[2], 0, zc[0], zc[1], zc[2], 0, eye[0], eye[1], eye[2], 1))
     cc.CreateFocalLengthAttr(20.0); cc.CreateHorizontalApertureAttr(36.0); cc.CreateVerticalApertureAttr(20.25)
-    cc.CreateClippingRangeAttr(Gf.Vec2f(0.1, 5000))
+    cc.CreateClippingRangeAttr(Gf.Vec2f(0.1, 8000))
 # overview camera: high three-quarter view of the whole neighbourhood (Houdini Y-up content space)
 ov = UsdGeom.Camera.Define(sc, '/World/content/cam_overview')
 dist = S * 0.62; yaw, pitch = 35.0, 34.0
@@ -382,12 +400,25 @@ TOD = {'morning': ((70, 0, 110), 2200, (1.0, 0.86, 0.70), 500, (0.75, 0.82, 1.0)
        'midday':  ((15, 0, 160), 4000, (1.0, 0.97, 0.92), 900, (0.80, 0.88, 1.0)),
        'dusk':    ((80, 0, 250), 900,  (1.0, 0.55, 0.30), 250, (0.55, 0.50, 0.70)),
        'night':   ((60, 0, 300), 0.0,  (0.6, 0.7, 1.0),   25,  (0.25, 0.30, 0.55))}
+# gradient sky per time of day (materials/make_skies.py) on the dome: the visible sky AND its light. Each dome keeps the
+# overall strength it was tuned to: intensity x mean sky luminance = the old flat colour's luminance x old intensity
+SKYDIR = os.path.join(HERE, 'materials', 'skies')
+SKIES = json.load(open(os.path.join(SKYDIR, 'skies.json'))) if os.path.exists(os.path.join(SKYDIR, 'skies.json')) else {}
+if SKIES:
+    if os.path.isdir(os.path.join(SHARED, 'materials', 'skies')): shutil.rmtree(os.path.join(SHARED, 'materials', 'skies'))
+    shutil.copytree(SKYDIR, os.path.join(SHARED, 'materials', 'skies'))
+    dome.CreateTextureFormatAttr(UsdLux.Tokens.latlong)
+lumf = lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 for name, (rot, si, sc_col, di, dc) in TOD.items():
     vs.AddVariant(name); vs.SetVariantSelection(name)
     with vs.GetVariantEditContext():
         UsdGeom.XformCommonAPI(sun.GetPrim()).SetRotate(Gf.Vec3f(*rot))
         sun.CreateIntensityAttr(si); sun.CreateColorAttr(Gf.Vec3f(*sc_col))
-        dome.CreateIntensityAttr(di); dome.CreateColorAttr(Gf.Vec3f(*dc))
+        if name in SKIES:
+            dome.CreateTextureFileAttr(Sdf.AssetPath('../materials/skies/' + SKIES[name]['file']))
+            dome.CreateIntensityAttr(di * lumf(dc) / SKIES[name]['mean_luminance']); dome.CreateColorAttr(Gf.Vec3f(1, 1, 1))
+        else:
+            dome.CreateIntensityAttr(di); dome.CreateColorAttr(Gf.Vec3f(*dc))
         on = {'dusk': 0.6, 'night': 1.0}.get(name, 0.0)                  # artificial lights: dusk and night only
         for L in lamp_lights: L.CreateIntensityAttr(4.0e6 * on)       # Isaac night test: x100 of the first guess reads well
         for L in porch_lights: L.CreateIntensityAttr(9.0e5 * on)
