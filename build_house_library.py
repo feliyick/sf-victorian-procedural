@@ -37,7 +37,8 @@ os.makedirs(a.out, exist_ok=True)
 pts = hou.Geometry()
 for name, default in (('proto', 0), ('shape', 0), ('seed', 0), ('palette', 0), ('entry_type', 0)):
     pts.addAttrib(hou.attribType.Point, name, default)
-for name in ('W', 'D', 'front_z'):
+for name in ('W', 'D', 'front_z', 'door_x0', 'door_x1', 'door_y0', 'door_y1', 'door_rec', 'land_z',
+             'garage_x0', 'garage_x1', 'garage_top'):
     pts.addAttrib(hou.attribType.Point, name, 0.0)
 pts.addAttrib(hou.attribType.Point, 'file', '')
 
@@ -51,6 +52,15 @@ for s in range(a.shapes):
     W, D = bp.attribValue('W'), bp.attribValue('D')
     sp = hou.node(h.path() + '/stair_params').geometry()
     etype = sp.attribValue('stair_entry') if sp.findGlobalAttrib('stair_entry') else -1
+    # door + garage openings (house-local: x along the facade, y up, facade at z = 0): security camera mounts
+    ep = hou.node(h.path() + '/entry_params').geometry()
+    door = {k: ep.attribValue(v) for k, v in (('door_x0', 'ox0'), ('door_x1', 'ox1'), ('door_y0', 'oy0'), ('door_y1', 'oy1'),
+                                              ('door_rec', 'rec'), ('land_z', 'land_z'))}
+    op = hou.node(h.path() + '/opening_params').geometry()
+    gar = {'garage_x0': 0.0, 'garage_x1': 0.0, 'garage_top': 0.0}
+    for gp in op.points():
+        if gp.attribValue('name') == 'garage_door':
+            gar = {'garage_x0': gp.attribValue('open_left'), 'garage_x1': gp.attribValue('open_right'), 'garage_top': gp.attribValue('open_top')}
     pals = random.Random(seed).sample(range(1, 13), a.palettes)     # K distinct named palettes (1..12)
     for p in pals:
         h.parm('palette_choice').set(p)
@@ -61,7 +71,9 @@ for s in range(a.shapes):
         pt = pts.createPoint(); pt.setPosition((len(rows) * 12.0, 0, 0))
         rec = dict(proto=len(rows), shape=s, seed=seed, palette=p, entry_type=int(etype), W=round(W, 3), D=round(D, 3),
                    front_z=round(bb.maxvec()[2], 3), file=fname, prims=len(geo.prims()))
-        for k in ('proto', 'shape', 'seed', 'palette', 'entry_type', 'W', 'D', 'front_z', 'file'):
+        rec.update({k: round(v, 3) for k, v in door.items()}); rec.update({k: round(v, 3) for k, v in gar.items()})
+        for k in ('proto', 'shape', 'seed', 'palette', 'entry_type', 'W', 'D', 'front_z', 'file', 'door_x0', 'door_x1',
+                  'door_y0', 'door_y1', 'door_rec', 'land_z', 'garage_x0', 'garage_x1', 'garage_top'):
             pt.setAttribValue(k, rec[k])
         rows.append(rec)
     print('shape %2d seed %d  W %.2f  D %.2f  front %.2f  entry %s  (%.0fs)' % (s, seed, W, D, rows[-1]['front_z'], etype, time.time() - t0), flush=True)

@@ -27,5 +27,35 @@ for (int pr = 0; pr < nprimitives(0); pr++) {
     setpointattrib(0, "file", pt, fname);
     setpointattrib(0, "lot_id", pt, lot);
     setpointattrib(0, "W", pt, W); setpointattrib(0, "setback", pt, sb);
+    // ---------- 3 security cameras per house (wide 110 deg HFOV, mounted 2.2-3 m above what they stand over) ----------
+    // house-local mount points: x along the facade, y up, z out of the facade; then into world with the house basis
+    float dx0 = point(1, "door_x0", proto), dx1 = point(1, "door_x1", proto), dy0 = point(1, "door_y0", proto), dy1 = point(1, "door_y1", proto);
+    float gx0 = point(1, "garage_x0", proto), gx1 = point(1, "garage_x1", proto), gtop = point(1, "garage_top", proto);
+    string names[] = array("cam_door", "cam_garage", "cam_corner");
+    vector loc[], dirs[];
+    float dc = (dx0 + dx1) * 0.5;
+    append(loc, set(dc, dy0 + clamp(dy1 - dy0 - 0.15, 2.0, 2.8), 0.45));                       // under the porch ceiling, just below the door head
+    append(dirs, set(0, -sin(radians(25)), cos(radians(25))));                                 // out to the stoop + street
+    if (gx1 > gx0) {
+        append(loc, set((gx0 + gx1) * 0.5, clamp(gtop + 0.35, 2.2, 3.0), 0.8));                  // over the garage, clear of its hood
+        append(dirs, set(0, -sin(radians(30)), cos(radians(30))));
+    } else { append(loc, set(W * 0.5, 2.8, 0.25)); append(dirs, set(0, -sin(radians(25)), cos(radians(25)))); }
+    float side = dc < W * 0.5 ? -1 : 1;                                                         // the corner nearer the door
+    append(loc, set(side < 0 ? 0.2 : W - 0.2, 2.8, 0.25));
+    float yaw = radians(40) * side, pit = radians(20);
+    append(dirs, set(sin(yaw) * cos(pit), -sin(pit), cos(yaw) * cos(pit)));                    // angled along the sidewalk
+    for (int c = 0; c < 3; c++) {
+        vector lp = loc[c], ld = dirs[c];
+        vector wp = P + hxa * lp.x + up * lp.y + f * lp.z;
+        vector wd = normalize(hxa * ld.x + up * ld.y + f * ld.z);
+        vector zc = -wd, xc = normalize(cross(up, zc)), yc = cross(zc, xc);                     // USD cameras look down -Z
+        int cp = addpoint(0, wp);
+        setpointgroup(0, "sec_cams", cp, 1);
+        setpointattrib(0, "orient", cp, quaternion(set(xc, yc, zc)));
+        setpointattrib(0, "cam_name", cp, names[c]);
+        setpointattrib(0, "lot_id", cp, lot);
+        setpointattrib(0, "hfov_deg", cp, 110.0);
+        setpointattrib(0, "focal_mm", cp, 18.0 / tan(radians(55.0)));                            // 36 mm aperture -> 110 deg
+    }
     setpointgroup(0, "house_pts", pt, 1);
 }
