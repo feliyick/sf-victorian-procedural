@@ -23,6 +23,7 @@ ap.add_argument('--out', default=None)
 ap.add_argument('--mtlx', default=os.path.join(HERE, 'materials', 'house_materials_v16.mtlx'))
 ap.add_argument('--mdl', default=os.path.join(HERE, 'materials', 'mdl_isaac'),
                 help='Isaac-compatible MDL (materials/build_mdl.py --no-support --isaac-compat, MaterialX 1.39.5)')
+ap.add_argument('--room-glow', type=float, default=20.0, help='room (window interior) emission in Isaac (MaterialX value 1.0)')
 a = ap.parse_args()
 OUT = os.path.abspath(a.out or os.path.join(HERE, 'isaac_export', 'sf_seed%d' % a.seed))
 t0 = time.time()
@@ -42,6 +43,8 @@ shutil.copy(a.mtlx, os.path.join(SHARED, 'materials', 'house_materials.mtlx'))
 if os.path.isdir(os.path.join(SHARED, 'materials', 'mdl')): shutil.rmtree(os.path.join(SHARED, 'materials', 'mdl'))
 shutil.copytree(a.mdl, os.path.join(SHARED, 'materials', 'mdl'))
 MDL = json.load(open(os.path.join(a.mdl, 'materials.json')))
+_m = re.search(r'float\s+(\w*_emission)\s*=', open(os.path.join(a.mdl, MDL['room']['module'])).read().split('export material room')[-1])
+ROOM_EMISSION = _m.group(1) if _m else None                      # e.g. room_shader_92_emission (a material parameter)
 def mdl_material(stage, path, mat, rel_mdl_dir):
     m = UsdShade.Material.Define(stage, path)
     sh = UsdShade.Shader.Define(stage, path + '/Shader')
@@ -118,7 +121,11 @@ for f in used:
         if p.GetTypeName() == 'GeomSubset' and p.GetName().startswith('material_'):
             mat = p.GetName()[len('material_'):]
             if mat not in MDL: continue
-            if mat not in made: made[mat] = mdl_material(st, '/house/Looks/' + mat, mat, '../materials/mdl/')
+            if mat not in made:
+                made[mat] = mdl_material(st, '/house/Looks/' + mat, mat, '../materials/mdl/')
+                if mat == 'room' and ROOM_EMISSION:              # lit rooms behind the glass read at night in Isaac
+                    UsdShade.Shader(st.GetPrimAtPath('/house/Looks/room/Shader')).CreateInput(
+                        ROOM_EMISSION, Sdf.ValueTypeNames.Float).Set(a.room_glow)
             UsdShade.MaterialBindingAPI.Apply(p).Bind(made[mat])
     src = st.Flatten()
     lay = Sdf.Layer.CreateNew(os.path.join(SHARED, 'houses', f.replace('.bgeo.sc', '.usd')))
@@ -193,8 +200,12 @@ tag = tmp.createNode('attribwrangle', 'tree_tag'); tag.setInput(0, cp); tag.parm
 tag.parm('snippet').set('s@usdinstancerpath = "/World/content/trees/instancer"; s@path = "/World/content/trees/instancer/Prototypes/tree"; i@semantic_id = 13;')
 # street lamps: the lamp asset (lamp_proto.vfl, same as the single street) instanced onto every lamp point
 lproto = tmp.createNode('attribwrangle', 'lamp_proto_x'); lproto.parm('class').set(0)
-lproto.parm('snippet').set(open(os.path.join(HERE, 'lamp_proto.vfl')).read() + '\nfor (int pr = 0; pr < nprimitives(0); pr++) setprimattrib(0, "path", pr, "geo");\n')
-lcp = tmp.createNode('copytopoints::2.0', 'lamps_copy'); lcp.setInput(0, lproto); lcp.setInput(1, geo.node('OUT_LAMPS')); lcp.parm('pack').set(1)
+lproto.parm('snippet').set(open(os.path.join(HERE, 'lamp_proto.vfl')).read())
+# relative path in its OWN node: inside the detail wrangle the new prims don't exist yet, so a loop there sets nothing
+# (the absolute /street/... paths then pulled the geometry out of the instancer prototype: numPrototypes = 0 in Isaac)
+lrel = tmp.createNode('attribwrangle', 'lamp_proto_rel'); lrel.setInput(0, lproto); lrel.parm('class').set(1)
+lrel.parm('snippet').set('s@path = "geo";')
+lcp = tmp.createNode('copytopoints::2.0', 'lamps_copy'); lcp.setInput(0, lrel); lcp.setInput(1, geo.node('OUT_LAMPS')); lcp.parm('pack').set(1)
 ltag = tmp.createNode('attribwrangle', 'lamps_tag'); ltag.setInput(0, lcp); ltag.parm('class').set(1)
 ltag.parm('snippet').set('s@usdinstancerpath = "/World/content/street_lamps/instancer"; s@path = "/World/content/street_lamps/instancer/Prototypes/lamp"; i@semantic_id = 14;')
 ll = hou.node('/stage').createNode('sopimport'); ll.parm('soppath').set(ltag.path())
@@ -314,8 +325,8 @@ for name, (rot, si, sc_col, di, dc) in TOD.items():
         sun.CreateIntensityAttr(si); sun.CreateColorAttr(Gf.Vec3f(*sc_col))
         dome.CreateIntensityAttr(di); dome.CreateColorAttr(Gf.Vec3f(*dc))
         on = {'dusk': 0.6, 'night': 1.0}.get(name, 0.0)                  # artificial lights: dusk and night only
-        for L in lamp_lights: L.CreateIntensityAttr(40000.0 * on)
-        for L in porch_lights: L.CreateIntensityAttr(9000.0 * on)
+        for L in lamp_lights: L.CreateIntensityAttr(4.0e6 * on)       # Isaac night test: x100 of the first guess reads well
+        for L in porch_lights: L.CreateIntensityAttr(9.0e5 * on)
 vs.SetVariantSelection('midday')
 root.Save()
 
