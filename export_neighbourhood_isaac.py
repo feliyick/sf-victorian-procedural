@@ -329,7 +329,13 @@ for pt in hp.findPointGroup('porch_lights').points():
     UsdGeom.XformCommonAPI(L.GetPrim()).SetTranslate(zup(pt.position()))
     L.CreateRadiusAttr(0.06); L.CreateColorAttr(Gf.Vec3f(1.0, 0.78, 0.5))
     porch_lights.append(L)
-vs = lights.GetVariantSets().AddVariantSet('time_of_day')
+# the time_of_day variant set lives on /World, so it can switch lights AND (in plain builds) each house's window glow
+vs = world.GetPrim().GetVariantSets().AddVariantSet('time_of_day')
+glow_shaders = []
+if a.no_instance:                          # plain references: the room look inside each house can be overridden per variant
+    for lot, f, P, q in houses:
+        sp = '/World/content/houses/house_%04d/Looks/room/Shader' % lot
+        if sc.GetPrimAtPath(sp) and ROOM_EMISSION: glow_shaders.append(sp)
 TOD = {'morning': ((70, 0, 110), 2200, (1.0, 0.86, 0.70), 500, (0.75, 0.82, 1.0)),
        'midday':  ((15, 0, 160), 4000, (1.0, 0.97, 0.92), 900, (0.80, 0.88, 1.0)),
        'dusk':    ((80, 0, 250), 900,  (1.0, 0.55, 0.30), 250, (0.55, 0.50, 0.70)),
@@ -343,6 +349,9 @@ for name, (rot, si, sc_col, di, dc) in TOD.items():
         on = {'dusk': 0.6, 'night': 1.0}.get(name, 0.0)                  # artificial lights: dusk and night only
         for L in lamp_lights: L.CreateIntensityAttr(4.0e6 * on)       # Isaac night test: x100 of the first guess reads well
         for L in porch_lights: L.CreateIntensityAttr(9.0e5 * on)
+        g = {'morning': 0.15, 'midday': 0.1, 'dusk': 0.6, 'night': 1.0}[name] * a.room_glow
+        for sp in glow_shaders:
+            sc.OverridePrim(sp).CreateAttribute('inputs:' + ROOM_EMISSION, Sdf.ValueTypeNames.Float).Set(g)
 vs.SetVariantSelection('midday')
 root.Save()
 
