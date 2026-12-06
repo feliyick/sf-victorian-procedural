@@ -167,6 +167,17 @@ rmprims.parm('snippet').set('removeprim(0, @primnum, 0);')
 cp = tmp.createNode('copytopoints::2.0', 'trees'); cp.setInput(0, proto); cp.setInput(1, rmprims); cp.parm('pack').set(1)
 tag = tmp.createNode('attribwrangle', 'tree_tag'); tag.setInput(0, cp); tag.parm('class').set(1)
 tag.parm('snippet').set('s@usdinstancerpath = "/World/content/trees/instancer"; s@path = "/World/content/trees/instancer/Prototypes/tree"; i@semantic_id = 13;')
+# street lamps: the lamp asset (lamp_proto.vfl, same as the single street) instanced onto every lamp point
+lproto = tmp.createNode('attribwrangle', 'lamp_proto_x'); lproto.parm('class').set(0)
+lproto.parm('snippet').set(open(os.path.join(HERE, 'lamp_proto.vfl')).read() + '\nfor (int pr = 0; pr < nprimitives(0); pr++) setprimattrib(0, "path", pr, "geo");\n')
+lcp = tmp.createNode('copytopoints::2.0', 'lamps_copy'); lcp.setInput(0, lproto); lcp.setInput(1, geo.node('OUT_LAMPS')); lcp.parm('pack').set(1)
+ltag = tmp.createNode('attribwrangle', 'lamps_tag'); ltag.setInput(0, lcp); ltag.parm('class').set(1)
+ltag.parm('snippet').set('s@usdinstancerpath = "/World/content/street_lamps/instancer"; s@path = "/World/content/street_lamps/instancer/Prototypes/lamp"; i@semantic_id = 14;')
+ll = hou.node('/stage').createNode('sopimport'); ll.parm('soppath').set(ltag.path())
+for k, v in (('enable_partitionattribs', 1), ('partitionattribs', 'material'), ('enable_attribs', 1), ('attribs', ATTRS),
+             ('enable_packedhandling', 1), ('packedhandling', 'pointinstancer')):
+    ll.parm(k).set(v)
+lamps_layer = ll.stage().Flatten()
 mg = tmp.createNode('merge'); [mg.setInput(i, n) for i, n in enumerate((keepg, yd, sw))]
 gl = hou.node('/stage').createNode('sopimport'); gl.parm('soppath').set(mg.path())
 for k, v in (('enable_pathprefix', 1), ('pathprefix', '/'), ('enable_partitionattribs', 1), ('partitionattribs', 'material'),
@@ -188,13 +199,13 @@ world = UsdGeom.Xform.Define(sc, '/World'); sc.SetDefaultPrim(world.GetPrim()); 
 content = UsdGeom.Xform.Define(sc, '/World/content'); content.AddRotateXOp().Set(90.0)
 root = sc.GetRootLayer()
 for lay_src, path in ((ground_layer, '/World/content/ground'), (ground_layer, '/World/content/streets'), (ground_layer, '/World/content/gardens'),
-                      (ground_layer, '/World/content/parks'), (trees_layer, '/World/content/trees')):
+                      (ground_layer, '/World/content/parks'), (trees_layer, '/World/content/trees'), (lamps_layer, '/World/content/street_lamps')):
     if lay_src.GetPrimAtPath(path):
         Sdf.CopySpec(lay_src, path, root, path)
 fix_subsets(sc, '/World/content')
 for path, cls in (('/World/content/ground/road', 'road'), ('/World/content/streets/road', 'road'), ('/World/content/streets/sidewalk', 'sidewalk'),
                   ('/World/content/streets/kerb', 'sidewalk'), ('/World/content/gardens', 'vegetation'), ('/World/content/parks', 'vegetation'),
-                  ('/World/content/trees', 'vegetation')):
+                  ('/World/content/trees', 'vegetation'), ('/World/content/street_lamps', 'street_furniture')):
     p = sc.GetPrimAtPath(path)
     if not p: continue
     for q in Usd.PrimRange(p):
@@ -246,6 +257,23 @@ ov.CreateVerticalApertureAttr(11.787); ov.CreateClippingRangeAttr(Gf.Vec2f(1.0, 
 lights = UsdGeom.Xform.Define(sc, '/World/lights').GetPrim()
 sun = UsdLux.DistantLight.Define(sc, '/World/lights/sun'); dome = UsdLux.DomeLight.Define(sc, '/World/lights/sky')
 sun.CreateAngleAttr(0.53)
+def zup(p):                                     # Houdini Y-up (x, y, z) -> stage Z-up (x, -z, y)
+    return Gf.Vec3d(p[0], -p[2], p[1])
+lamp_lights, porch_lights = [], []
+lg = geo.node('OUT_LAMPS').geometry()
+for pt in lg.points():
+    q = pt.attribValue('orient'); rot = hou.Quaternion(q[0], q[1], q[2], q[3]).extractRotationMatrix3()
+    head = hou.Vector3(0, 7.08, 2.2) * rot + pt.position()              # lamp glass, in the lamp asset's frame
+    L = UsdLux.SphereLight.Define(sc, '/World/lights/street/lamp_%03d' % pt.attribValue('lamp_id'))
+    UsdGeom.XformCommonAPI(L.GetPrim()).SetTranslate(zup(head))
+    L.CreateRadiusAttr(0.15); L.CreateColorAttr(Gf.Vec3f(1.0, 0.72, 0.42))   # intensity only inside the variants (a direct value would win)
+    sh = UsdLux.ShapingAPI.Apply(L.GetPrim()); sh.CreateShapingConeAngleAttr(70.0); sh.CreateShapingConeSoftnessAttr(0.5)
+    lamp_lights.append(L)
+for pt in hp.findPointGroup('porch_lights').points():
+    L = UsdLux.SphereLight.Define(sc, '/World/lights/porch/porch_%04d' % pt.attribValue('lot_id'))
+    UsdGeom.XformCommonAPI(L.GetPrim()).SetTranslate(zup(pt.position()))
+    L.CreateRadiusAttr(0.06); L.CreateColorAttr(Gf.Vec3f(1.0, 0.78, 0.5))
+    porch_lights.append(L)
 vs = lights.GetVariantSets().AddVariantSet('time_of_day')
 TOD = {'morning': ((70, 0, 110), 2200, (1.0, 0.86, 0.70), 500, (0.75, 0.82, 1.0)),
        'midday':  ((15, 0, 160), 4000, (1.0, 0.97, 0.92), 900, (0.80, 0.88, 1.0)),
@@ -257,6 +285,9 @@ for name, (rot, si, sc_col, di, dc) in TOD.items():
         UsdGeom.XformCommonAPI(sun.GetPrim()).SetRotate(Gf.Vec3f(*rot))
         sun.CreateIntensityAttr(si); sun.CreateColorAttr(Gf.Vec3f(*sc_col))
         dome.CreateIntensityAttr(di); dome.CreateColorAttr(Gf.Vec3f(*dc))
+        on = {'dusk': 0.6, 'night': 1.0}.get(name, 0.0)                  # artificial lights: dusk and night only
+        for L in lamp_lights: L.CreateIntensityAttr(40000.0 * on)
+        for L in porch_lights: L.CreateIntensityAttr(9000.0 * on)
 vs.SetVariantSelection('midday')
 root.Save()
 
@@ -266,6 +297,7 @@ bc = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
 rng = bc.ComputeWorldBound(chk.GetPrimAtPath('/World/content')).ComputeAlignedRange()
 size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs)   # this seed's own files only
 man = {'seed': a.seed, 'houses': len(houses), 'house_variants': len(used), 'security_cameras': len(cams),
+       'street_lamps': len(lamp_lights), 'porch_lights': len(porch_lights),
        'bindings': nb, 'tree_instances': len(rmprims.geometry().points()),
        'bounds_zup': [list(rng.GetMin()), list(rng.GetMax())], 'size_mb': round(size / 1e6, 1),
        'parms': {p.name(): p.eval() for p in ctrl.parms()}, 'entry': 'scene.usd',

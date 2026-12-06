@@ -44,6 +44,9 @@ for (int pr = 0; pr < nprimitives(0); pr++) {
     append(loc, set(side < 0 ? 0.2 : W - 0.2, 2.8, 0.25));
     float yaw = radians(40) * side, pit = radians(20);
     append(dirs, set(sin(yaw) * cos(pit), -sin(pit), cos(yaw) * cos(pit)));                    // angled along the sidewalk
+    // porch light: under the porch ceiling / over the door, warm, on at dusk and night
+    vector pl = P + hxa * dc + up * (dy0 + clamp(dy1 - dy0 - 0.05, 2.0, 3.0)) + f * 0.6;
+    int lp = addpoint(0, pl); setpointgroup(0, "porch_lights", lp, 1); setpointattrib(0, "lot_id", lp, lot);
     for (int c = 0; c < 3; c++) {
         vector lp = loc[c], ld = dirs[c];
         vector wp = P + hxa * lp.x + up * lp.y + f * lp.z;

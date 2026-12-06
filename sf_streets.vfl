@@ -65,6 +65,35 @@ for (int pr = 0; pr < nprimitives(0) && pr < 20000; pr++) {
     }
 }
 
+// street lamps: along every block's sidewalk, ~0.5 m in from the kerb, every lamp_spacing metres, clear of corners;
+// each lamp point faces the street (+z of the lamp asset = its arm reaching over the road)
+int lamp_id = 0;
+float LS = chf("lamp_spacing");
+for (int pr = 0; pr < nprimitives(0) && pr < 20000 && LS > 1; pr++) {
+    if (!inprimgroup(0, "blocks", pr) && !inprimgroup(0, "parks", pr)) continue;
+    int pts[] = primpoints(0, pr);
+    vector inner[];
+    foreach (int p; pts) { vector P = point(0, "P", p); append(inner, set(P.x, 0, P.z)); }
+    vector outer[] = offset_convex(inner, SWK - 0.5);
+    vector c = 0; foreach (vector q; inner) c += q; c /= len(inner);
+    int n = len(outer);
+    for (int i = 0; i < n; i++) {
+        vector a = outer[i], b = outer[(i + 1) % n];
+        float L = distance(a, b);
+        if (L < 8) continue;
+        vector e = normalize(b - a), out = set(e.z, 0, -e.x);
+        if (dot(out, (a + b) * 0.5 - c) < 0) out = -out;
+        for (float s = 4.0; s < L - 4.0 && lamp_id < 5000; s += LS) {
+            vector q = a + e * s;
+            int lp = addpoint(0, set(q.x, nb_height(q.x, q.z, hx, hz, hh, hr, tx, tz) + KH, q.z));
+            vector up = {0, 1, 0};
+            setpointattrib(0, "orient", lp, quaternion(set(normalize(cross(up, out)), up, out)));
+            setpointattrib(0, "lamp_id", lp, lamp_id++);
+            setpointgroup(0, "lamps", lp, 1);
+        }
+    }
+}
+
 // the contour road: an asphalt ribbon along the ring, sitting just above the terrain
 for (int pr = 0; pr < nprimitives(0); pr++) {
     if (!inprimgroup(0, "road_contour", pr)) continue;

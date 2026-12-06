@@ -43,6 +43,7 @@ PARMS = [
     ('yard_trees', 'Back Garden Trees', 0.6, (0, 1.5), 'average trees per back garden (0 = none)'),
     ('sidewalk_w', 'Sidewalk Width', 3.0, (1.5, 6), 'SF sidewalks ~ 3 m (10 ft)'),
     ('kerb_h', 'Kerb Height', 0.15, (0.05, 0.3), ''),
+    ('lamp_spacing', 'Street Lamp Spacing', 28.0, (0, 80), 'metres between lamps along each sidewalk (0 = none)'),
 ]
 INTS = {'seed', 'hills'}
 
@@ -87,11 +88,14 @@ strs = geo.createNode('attribwrangle', 'sf_streets')          # sidewalks, kerbs
 strs.parm('class').set(0); strs.parm('snippet').set(open(os.path.join(HERE, 'sf_streets.vfl')).read())
 strs.setInput(0, out)
 sptg = strs.parmTemplateGroup()
-for nm in ('sidewalk_w', 'kerb_h', 'street_w'): sptg.append(hou.FloatParmTemplate(nm, nm, 1))
+for nm in ('sidewalk_w', 'kerb_h', 'street_w', 'lamp_spacing'): sptg.append(hou.FloatParmTemplate(nm, nm, 1))
 strs.setParmTemplateGroup(sptg)
-for nm in ('sidewalk_w', 'kerb_h', 'street_w'): strs.parm(nm).setExpression('ch("../NB_CONTROLS/%s")' % nm)
+for nm in ('sidewalk_w', 'kerb_h', 'street_w', 'lamp_spacing'): strs.parm(nm).setExpression('ch("../NB_CONTROLS/%s")' % nm)
 keep = geo.createNode('blast', 'streets_only'); keep.setInput(0, strs)   # keep only the new street faces
 keep.parm('group').set('sidewalk kerb road_ribbon'); keep.parm('negate').set(1)
+lamps = geo.createNode('blast', 'lamps_only'); lamps.setInput(0, strs)        # lamp points (no prims)
+lamps.parm('grouptype').set(3); lamps.parm('group').set('lamps'); lamps.parm('negate').set(1); lamps.parm('removegrp').set(0)
+outl = geo.createNode('null', 'OUT_LAMPS'); outl.setInput(0, lamps)
 outs = geo.createNode('null', 'OUT_STREETS'); outs.setInput(0, keep)
 out.setDisplayFlag(True); out.setRenderFlag(True)
 geo.layoutChildren()
