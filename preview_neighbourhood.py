@@ -70,9 +70,29 @@ for (int j = 0; j <= N; j++) for (int i = 0; i <= N; i++) {
     float x = -S * 0.5 + S * i / N, z = -S * 0.5 + S * j / N;
     append(ids, addpoint(0, set(x, nb_height(x, z, hx, hz, hh, hr, tx, tz) - 0.3, z)));
 }
+// park outlines, to colour the draped ground green inside them (flat park polygons hide under the hills)
+vector parkpts[]; int parkstart[], parkn[];
+for (int pr = 0; pr < nprimitives(0); pr++) {
+    if (!inprimgroup(0, "parks", pr)) continue;
+    int pp[] = primpoints(0, pr);
+    append(parkstart, len(parkpts)); append(parkn, len(pp));
+    foreach (int p; pp) { vector P = point(0, "P", p); append(parkpts, P); }
+}
 for (int j = 0; j < N; j++) for (int i = 0; i < N; i++) {
     int q = addprim(0, "poly", ids[j * (N + 1) + i], ids[(j + 1) * (N + 1) + i], ids[(j + 1) * (N + 1) + i + 1], ids[j * (N + 1) + i + 1]);
-    setprimattrib(0, "Cd", q, {0.42, 0.42, 0.44});
+    float cx = -S * 0.5 + S * (i + 0.5) / N, cz = -S * 0.5 + S * (j + 0.5) / N;
+    int inpark = 0;
+    for (int k = 0; k < len(parkstart) && !inpark; k++) {
+        int pos = 0, neg = 0;
+        for (int e = 0; e < parkn[k]; e++) {
+            vector a = parkpts[parkstart[k] + e], b = parkpts[parkstart[k] + (e + 1) % parkn[k]];
+            float cr = (b.x - a.x) * (cz - a.z) - (b.z - a.z) * (cx - a.x);
+            if (cr > 0) pos = 1; else neg = 1;
+        }
+        if (!(pos && neg)) inpark = 1;
+    }
+    if (inpark) { setprimattrib(0, "Cd", q, {0.45, 0.66, 0.36}); continue; }
+    setprimattrib(0, "Cd", q, {0.22, 0.22, 0.23});   // asphalt between the blocks
 }
 '''
 w = geo.createNode('attribwrangle', 'massing')
@@ -90,6 +110,10 @@ col.parm('snippet').set('if (inprimgroup(0, "parks", @primnum)) v@Cd = {0.45, 0.
 nrm = geo.createNode('normal', 'nrm'); nrm.setInput(0, col)
 mrg = geo.createNode('merge', 'with_houses'); mrg.setInput(0, nrm)
 if geo.node('OUT_HOUSES'): mrg.setInput(1, geo.node('OUT_HOUSES'))
+if geo.node('OUT_STREETS'):
+    sc = geo.createNode('attribwrangle', 'colour_streets'); sc.setInput(0, geo.node('OUT_STREETS')); sc.parm('class').set(1)
+    sc.parm('snippet').set('v@Cd = s@material == "sidewalk" ? {0.72, 0.71, 0.68} : (s@material == "granite" ? {0.55, 0.55, 0.53} : {0.16, 0.16, 0.17});')
+    mrg.setInput(2, sc)
 outm = geo.createNode('null', 'OUT_MASSING'); outm.setInput(0, mrg)
 
 st = hou.node('/stage')

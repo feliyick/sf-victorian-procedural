@@ -1,0 +1,87 @@
+// =====================================================================
+// sf_streets  —  Attribute Wrangle, Run Over: Detail (input 0: sf_layout plan)   [SF neighbourhood, streets stage]
+// Street geometry around the plan, draped on the hills:
+//   * sidewalk  a raised band (sidewalk_w wide, kerb_h above the road) around every block and park,
+//               sampled every ~2 m so it follows the slope; s@material "sidewalk"
+//   * kerb      the vertical granite face at the sidewalk's street edge; s@material "granite"
+//   * contour   the curving hill road as an asphalt ribbon (road width = street_w - 2 sidewalks)
+// Faces carry s@material and the street semantic ids (11 road, 12 sidewalk) used by the label passes.
+// =====================================================================
+#include "nb_lib.h"
+
+// outward offset of a convex XZ polygon by d (edges pushed away from the centroid, corners re-intersected)
+function vector[] offset_convex(vector poly[]; float d) {
+    int n = len(poly);
+    vector c = 0; foreach (vector p; poly) c += p; c /= max(n, 1);
+    vector o[], pa[], pd[];
+    for (int i = 0; i < n; i++) {
+        vector a = poly[i], b = poly[(i + 1) % n];
+        vector e = normalize(set(b.x - a.x, 0, b.z - a.z));
+        vector nrm = set(e.z, 0, -e.x);
+        vector mid = (a + b) * 0.5;
+        if (dot(nrm, set(mid.x - c.x, 0, mid.z - c.z)) < 0) nrm = -nrm;
+        append(pa, a + nrm * d); append(pd, e);
+    }
+    for (int i = 0; i < n; i++) {
+        int j = (i + n - 1) % n;                       // previous edge
+        vector p1 = pa[j], d1 = pd[j], p2 = pa[i], d2 = pd[i];
+        float den = d1.x * d2.z - d1.z * d2.x;
+        if (abs(den) < 1e-6) { append(o, p2); continue; }
+        float t = ((p2.x - p1.x) * d2.z - (p2.z - p1.z) * d2.x) / den;
+        append(o, p1 + d1 * t);
+    }
+    return o;
+}
+
+float hx[] = detail(0, "hill_x"), hz[] = detail(0, "hill_z"), hh[] = detail(0, "hill_h"), hr[] = detail(0, "hill_r");
+float tx = detail(0, "tilt_x"), tz = detail(0, "tilt_z");
+float SWK = chf("sidewalk_w"), KH = chf("kerb_h"), SW = chf("street_w");
+
+for (int pr = 0; pr < nprimitives(0) && pr < 20000; pr++) {
+    if (!inprimgroup(0, "blocks", pr) && !inprimgroup(0, "parks", pr)) continue;
+    int pts[] = primpoints(0, pr);
+    vector inner[];
+    foreach (int p; pts) { vector P = point(0, "P", p); append(inner, set(P.x, 0, P.z)); }
+    vector outer[] = offset_convex(inner, SWK);
+    int n = len(inner);
+    for (int i = 0; i < n; i++) {
+        vector a0 = inner[i], a1 = inner[(i + 1) % n], b0 = outer[i], b1 = outer[(i + 1) % n];
+        int steps = max(1, int(ceil(distance(b0, b1) / 2.0)));
+        for (int s = 0; s < steps; s++) {
+            float t0 = float(s) / steps, t1 = float(s + 1) / steps;
+            vector q[] = array(lerp(a0, a1, t0), lerp(a0, a1, t1), lerp(b0, b1, t1), lerp(b0, b1, t0));
+            // sidewalk top: ground + kerb height
+            int sp[];
+            foreach (vector v; q) append(sp, addpoint(0, set(v.x, nb_height(v.x, v.z, hx, hz, hh, hr, tx, tz) + KH, v.z)));
+            int f = addprim(0, "poly", sp[0], sp[3], sp[2], sp[1]);
+            setprimgroup(0, "sidewalk", f, 1); setprimattrib(0, "material", f, "sidewalk"); setprimattrib(0, "semantic_id", f, 12);
+            // kerb face: from the sidewalk edge down to the road (+ a little below, so no gap on slopes)
+            vector k0 = q[3], k1 = q[2];
+            float y0 = nb_height(k0.x, k0.z, hx, hz, hh, hr, tx, tz), y1 = nb_height(k1.x, k1.z, hx, hz, hh, hr, tx, tz);
+            int kb = addprim(0, "poly", addpoint(0, set(k0.x, y0 + KH, k0.z)), addpoint(0, set(k0.x, y0 - 0.1, k0.z)),
+                                        addpoint(0, set(k1.x, y1 - 0.1, k1.z)), addpoint(0, set(k1.x, y1 + KH, k1.z)));
+            setprimgroup(0, "kerb", kb, 1); setprimattrib(0, "material", kb, "granite"); setprimattrib(0, "semantic_id", kb, 12);
+        }
+    }
+}
+
+// the contour road: an asphalt ribbon along the ring, sitting just above the terrain
+for (int pr = 0; pr < nprimitives(0); pr++) {
+    if (!inprimgroup(0, "road_contour", pr)) continue;
+    int pts[] = primpoints(0, pr);
+    int n = len(pts);
+    float half = (SW - 2 * SWK) * 0.5;
+    int L[], R[];
+    for (int i = 0; i < n; i++) {
+        vector p = point(0, "P", pts[i]), pn = point(0, "P", pts[min(i + 1, n - 1)]), pp = point(0, "P", pts[max(i - 1, 0)]);
+        vector e = normalize(set(pn.x - pp.x, 0, pn.z - pp.z));
+        vector side = set(e.z, 0, -e.x);
+        vector l = p + side * half, r = p - side * half;
+        append(L, addpoint(0, set(l.x, nb_height(l.x, l.z, hx, hz, hh, hr, tx, tz) + 0.03, l.z)));
+        append(R, addpoint(0, set(r.x, nb_height(r.x, r.z, hx, hz, hh, hr, tx, tz) + 0.03, r.z)));
+    }
+    for (int i = 0; i < n - 1; i++) {
+        int f = addprim(0, "poly", L[i], L[i + 1], R[i + 1], R[i]);
+        setprimgroup(0, "road_ribbon", f, 1); setprimattrib(0, "material", f, "asphalt"); setprimattrib(0, "semantic_id", f, 11);
+    }
+}

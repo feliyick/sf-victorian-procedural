@@ -41,6 +41,8 @@ PARMS = [
     ('lot_w_min', 'Lot Width Min', 6.4, (4, 20), 'SF standard lot is 25 ft = 7.6 m'),
     ('lot_w_max', 'Lot Width Max', 9.6, (4, 30), ''),
     ('yard_trees', 'Back Garden Trees', 0.6, (0, 1.5), 'average trees per back garden (0 = none)'),
+    ('sidewalk_w', 'Sidewalk Width', 3.0, (1.5, 6), 'SF sidewalks ~ 3 m (10 ft)'),
+    ('kerb_h', 'Kerb Height', 0.15, (0.05, 0.3), ''),
 ]
 INTS = {'seed', 'hills'}
 
@@ -81,6 +83,16 @@ hk = geo.createNode('python', 'houses_packed')               # packed disk prims
 hk.parm('python').set(open(os.path.join(HERE, 'houses_packed.py')).read())
 hk.setInput(0, hp)
 outh = geo.createNode('null', 'OUT_HOUSES'); outh.setInput(0, hk)
+strs = geo.createNode('attribwrangle', 'sf_streets')          # sidewalks, kerbs, the curving hill road
+strs.parm('class').set(0); strs.parm('snippet').set(open(os.path.join(HERE, 'sf_streets.vfl')).read())
+strs.setInput(0, out)
+sptg = strs.parmTemplateGroup()
+for nm in ('sidewalk_w', 'kerb_h', 'street_w'): sptg.append(hou.FloatParmTemplate(nm, nm, 1))
+strs.setParmTemplateGroup(sptg)
+for nm in ('sidewalk_w', 'kerb_h', 'street_w'): strs.parm(nm).setExpression('ch("../NB_CONTROLS/%s")' % nm)
+keep = geo.createNode('blast', 'streets_only'); keep.setInput(0, strs)   # keep only the new street faces
+keep.parm('group').set('sidewalk kerb road_ribbon'); keep.parm('negate').set(1)
+outs = geo.createNode('null', 'OUT_STREETS'); outs.setInput(0, keep)
 out.setDisplayFlag(True); out.setRenderFlag(True)
 geo.layoutChildren()
 
@@ -111,5 +123,5 @@ os.makedirs(os.path.dirname(jpath), exist_ok=True)
 json.dump(plan, open(jpath, 'w'))
 hg = outh.geometry()
 print(json.dumps({'hip': a.out, 'json': jpath, 'blocks': len(plan['blocks']), 'parks': len(plan['parks']),
-                  'lots': len(plan['lots']), 'houses': len(hg.prims()), 'house_errors': hk.errors() or hp.errors(),
+                  'lots': len(plan['lots']), 'houses': len(hg.prims()), 'street_faces': len(outs.geometry().prims()), 'street_errors': strs.errors(), 'house_errors': hk.errors() or hp.errors(),
                   'contour_h': round(plan['contour_h'], 1)}))
