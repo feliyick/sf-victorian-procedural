@@ -25,6 +25,7 @@ ap.add_argument('--mdl', default=os.path.join(HERE, 'materials', 'mdl_isaac'),
                 help='Isaac-compatible MDL (materials/build_mdl.py --no-support --isaac-compat, MaterialX 1.39.5)')
 ap.add_argument('--room-glow', type=float, default=20.0, help='room (window interior) emission in Isaac (MaterialX value 1.0)')
 ap.add_argument('--closeups', default='28,29', help='lot ids that get a straight-on close-up camera')
+ap.add_argument('--no-instance', action='store_true', help='houses as plain references (e.g. for label renders, if Replicator cannot read labels inside instances)')
 a = ap.parse_args()
 OUT = os.path.abspath(a.out or os.path.join(HERE, 'isaac_export', 'sf_seed%d' % a.seed))
 CLOSEUPS = {int(v) for v in a.closeups.split(',') if v.strip()}
@@ -256,7 +257,7 @@ for lot, f, P, q in houses:
                     *[rot.at(2, c) for c in range(3)], 0, P[0], P[1], P[2], 1)
     x.AddTransformOp().Set(m)
     x.GetPrim().GetReferences().AddReference('../houses/' + f.replace('.bgeo.sc', '.usd'))
-    x.GetPrim().SetInstanceable(True)                                # houses sharing a variant share one prototype
+    x.GetPrim().SetInstanceable(not a.no_instance)                   # houses sharing a variant share one prototype
     x.GetPrim().CreateAttribute('sfh:lot_id', Sdf.ValueTypeNames.Int).Set(int(lot))
     label(x.GetPrim(), 'house_%04d' % lot, taxonomy='house')       # which house, as its own taxonomy
 # materials: the .mtlx, and a binding over on every material subset (authored here in the root layer)
