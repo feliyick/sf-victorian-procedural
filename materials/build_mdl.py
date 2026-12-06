@@ -11,6 +11,13 @@ Writes:
     <out>/materialx/*.mdl          MaterialX's MDL support library the generated code imports (shipped alongside)
     <out>/materials.json           name -> {module, subIdentifier} for the USD side
 Karma keeps using the .mtlx (Karma can't render MDL); build_materials.py stays the single source of both.
+
+FOR ISAAC SIM 6.2: run with MaterialX 1.39.4 or 1.39.5 (they emit "mdl 1.10"; Isaac's MDL compiler stops at 1.10 and its
+bundled library /isaac-sim/kit/mdl/mtlx/materialx/ has stdlib/pbrlib _1_6.._1_10, no swizzle) and --no-support:
+    uv venv mx && uv pip install --python mx/bin/python "materialx==1.39.5"
+    MATERIALX_SEARCH_PATH=mx/lib/python3.11/site-packages/MaterialX mx/bin/python materials/build_mdl.py --no-support
+Houdini's MaterialX 1.38.10 output needs ::materialx::swizzle and an older mx_surface signature (fails in Isaac);
+MaterialX 1.39.6 emits MDL 1.11 (unsupported).
 """
 import argparse, json, os, re, shutil
 HERE = os.path.dirname(os.path.abspath(__file__))
