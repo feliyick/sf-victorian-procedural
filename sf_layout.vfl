@@ -1,0 +1,220 @@
+// =====================================================================
+// sf_layout  —  Attribute Wrangle, Run Over: Detail (no input)   [SF neighbourhood generator, layout stage]
+//
+// One seed -> an SF-style neighbourhood plan on hilly ground (Houdini Y up, metres):
+//   * terrain   a few Gaussian hills on a gentle tilt (detail arrays hill_x/z/h/r, tilt_x/z; see nb_lib.h)
+//   * two grids street grids at different angles (like the Western Addition grid and the South of Market grid),
+//               split by a wide diagonal avenue (like Market St)
+//   * contour   a road curving round the tallest hill at a set height (like Twin Peaks Blvd); inside it a hilltop park
+//   * blocks    grid cells minus the streets; a block too steep or on the hilltop becomes park; a few random parks
+//   * lots      ~25 ft wide (6.4-9.6 m), two rows per block, each facing its street (v@front, frontage, ground_y)
+// Output prims: groups blocks / lots / parks / road_avenue / road_contour, with attributes for the next stages.
+// Everything is seeded: the same seed and parameters always give the same plan.
+// =====================================================================
+#include "nb_lib.h"
+
+// distance from a point to the contour ring (XZ)
+function float ring_dist(vector p; vector ring[]) {
+    float best = 1e9;
+    for (int k = 0; k < len(ring); k++) {
+        vector a = ring[k], b = ring[(k + 1) % len(ring)];
+        vector ab = b - a; ab.y = 0;
+        vector ap = p - a; ap.y = 0;
+        float t = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-6), 0, 1);
+        vector q = a + ab * t; q.y = 0;
+        vector pp = p; pp.y = 0;
+        best = min(best, distance(pp, q));
+    }
+    return best;
+}
+
+
+// house library (input 1, optional): one point per variant with f@W and f@front_z (build_house_library.py)
+float libW[], libF[], libD[]; int libN = npoints(1);
+for (int i = 0; i < libN && i < 10000; i++) {
+    float w0 = point(1, "W", i), f0 = point(1, "front_z", i), d0 = point(1, "D", i);
+    append(libW, w0); append(libF, f0); append(libD, d0);
+}
+
+int   seed      = chi("seed");
+float S         = chf("size");          // the square area, metres per side
+float BW        = chf("block_w");       // block length along its street
+float BD        = chf("block_d");       // block depth (two lots back to back)
+float SW        = chf("street_w");      // street width incl. sidewalks
+float AW        = chf("avenue_w");      // diagonal avenue width
+float ang_a     = radians(chf("grid_a_deg"));
+float ang_b     = radians(chf("grid_b_deg"));
+float ang_d     = radians(chf("avenue_deg"));
+float max_grade = chf("max_grade");     // blocks steeper than this become hillside park
+float park_p    = chf("park_chance");
+float lot_min   = chf("lot_w_min"), lot_max = chf("lot_w_max");
+float contour_f = chf("contour_frac");  // contour road height as a fraction of the tallest hill
+
+// ---------- terrain ----------
+int nh = chi("hills");
+float hx[], hz[], hh[], hr[];
+int top = 0;
+for (int i = 0; i < nh && i < 8; i++) {
+    append(hx, (rand(seed * 101 + i * 7 + 1) - 0.5) * S * 0.8);
+    append(hz, (rand(seed * 101 + i * 7 + 2) - 0.5) * S * 0.8);
+    append(hh, fit01(rand(seed * 101 + i * 7 + 3), chf("hill_h_min"), chf("hill_h_max")));
+    append(hr, fit01(rand(seed * 101 + i * 7 + 4), chf("hill_r_min"), chf("hill_r_max")));
+    if (hh[i] > hh[top]) top = i;
+}
+float tilt_x = (rand(seed * 101 + 90) - 0.5) * 2 * chf("tilt"), tilt_z = (rand(seed * 101 + 91) - 0.5) * 2 * chf("tilt");
+f[]@hill_x = hx; f[]@hill_z = hz; f[]@hill_h = hh; f[]@hill_r = hr; f@tilt_x = tilt_x; f@tilt_z = tilt_z;
+
+// ---------- diagonal avenue ----------
+vector av_o = set((rand(seed * 101 + 92) - 0.5) * S * 0.3, 0, (rand(seed * 101 + 93) - 0.5) * S * 0.3);
+{
+    vector dir = set(cos(ang_d), 0, sin(ang_d));
+    int a = addpoint(0, av_o - dir * S), b = addpoint(0, av_o + dir * S);
+    int pr = addprim(0, "polyline", a, b);
+    setprimgroup(0, "road_avenue", pr, 1);
+}
+
+// ---------- contour road round the tallest hill ----------
+float hc = 0;
+vector ring[];
+if (nh > 0) {
+    vector pk = set(hx[top], 0, hz[top]);
+    float base = 1e9;
+    for (int k = 0; k < 16; k++) {
+        float t = 2 * M_PI * k / 16;
+        base = min(base, nb_height(pk.x + cos(t) * hr[top] * 2, pk.z + sin(t) * hr[top] * 2, hx, hz, hh, hr, tilt_x, tilt_z));
+    }
+    hc = base + (nb_height(pk.x, pk.z, hx, hz, hh, hr, tilt_x, tilt_z) - base) * contour_f;
+    int N = 72, pts[];
+    for (int k = 0; k < N; k++) {
+        float t = 2 * M_PI * k / N;
+        vector d = set(cos(t), 0, sin(t));
+        float r = 0;
+        // march out from the peak to the contour height, but never further than ~1.3 hill radii (so a merged
+        // neighbouring hill can't drag the ring across the map)
+        for (int s = 0; s < 400 && r < hr[top] * 1.3 && nb_height(pk.x + d.x * r, pk.z + d.z * r, hx, hz, hh, hr, tilt_x, tilt_z) > hc; s++) r += 1.0;
+        vector p = pk + d * r;
+        append(ring, p);
+        append(pts, addpoint(0, set(p.x, hc, p.z)));
+    }
+    append(pts, pts[0]);
+    int pr = addprim(0, "polyline", pts);
+    setprimgroup(0, "road_contour", pr, 1);
+}
+f@contour_h = hc;
+
+// ---------- blocks and lots, grid by grid ----------
+int block_id = 0, lot_id = 0;
+for (int g = 0; g < 2; g++) {
+    float ang = g == 0 ? ang_a : ang_b;
+    float want_side = g == 0 ? 1 : -1;                        // grid A on one side of the avenue, grid B on the other
+    float pu = BW + SW, pv = BD + SW;
+    int ni = int(S / pu) + 2, nj = int(S / pv) + 2;
+    vector off = set(rand(seed * 101 + 94 + g) * pu, 0, rand(seed * 101 + 96 + g) * pv);   // each grid's own phase
+    for (int i = -ni; i <= ni; i++) for (int j = -nj; j <= nj; j++) {
+        vector c = nb_rot(set(i * pu + off.x, 0, j * pv + off.z), ang);
+        if (abs(c.x) > S * 0.5 + BW || abs(c.z) > S * 0.5 + BW) continue;
+        // block corners (world, XZ)
+        vector u = nb_rot({1, 0, 0}, ang), v = nb_rot({0, 0, 1}, ang);
+        vector cr[] = array(c - u * BW * 0.5 - v * BD * 0.5, c + u * BW * 0.5 - v * BD * 0.5,
+                            c + u * BW * 0.5 + v * BD * 0.5, c - u * BW * 0.5 + v * BD * 0.5);
+        int any_in = 0;
+        foreach (vector q; cr) if (nb_side(q, av_o, ang_d) * want_side > AW * 0.5) any_in = 1;
+        if (!any_in) continue;                                 // wholly on the other grid's side
+        int inside = 1;
+        foreach (vector q; cr) if (abs(q.x) > S * 0.5 || abs(q.z) > S * 0.5) inside = 0;
+        if (!inside) continue;                                 // edge of the area: no partial blocks
+        // park? (too steep, on the hilltop, or a random square)
+        float slope = nb_slope(c.x, c.z, hx, hz, hh, hr, tilt_x, tilt_z);
+        float yc = nb_height(c.x, c.z, hx, hz, hh, hr, tilt_x, tilt_z);
+        int park = slope > max_grade || (hc > 0 && yc > hc) || rand(seed * 977 + block_id * 13 + g) < park_p;
+        // blocks the contour road passes through become hillside green (lots there are dropped anyway)
+        if (!park && len(ring) > 0) {
+            // does the road actually pass through this block? (a ring point inside the block, in block coordinates)
+            foreach (vector rp; ring) {
+                vector lo = rp - c; lo.y = 0;
+                if (abs(dot(lo, u)) < BW * 0.5 && abs(dot(lo, v)) < BD * 0.5) { park = 1; break; }
+            }
+        }
+        // the block itself, cut cleanly along the avenue's edge
+        vector clipped[] = nb_clip_side(cr, av_o, ang_d, want_side, AW * 0.5);
+        if (len(clipped) < 3) { block_id++; continue; }
+        int bp = addprim(0, "poly");
+        foreach (vector q; clipped) addvertex(0, bp, addpoint(0, set(q.x, nb_height(q.x, q.z, hx, hz, hh, hr, tilt_x, tilt_z), q.z)));
+        setprimgroup(0, park ? "parks" : "blocks", bp, 1);
+        setprimattrib(0, "block_id", bp, block_id); setprimattrib(0, "grid", bp, g);
+        setprimattrib(0, "slope", bp, slope); setprimattrib(0, "park", bp, park);
+        if (!park) {
+            // two rows of lots, front edges on the long streets
+            for (int row = 0; row < 2; row++) {
+                vector front = row == 0 ? -v : v;              // direction from the lot to its street
+                float x = -BW * 0.5;
+                for (int k = 0; k < 40 && x < BW * 0.5 - 0.5; k++) {
+                    float w = fit01(rand(seed * 7919 + lot_id * 31 + 5), lot_min, lot_max);
+                    int proto = -1;
+                    if (libN > 0) {
+                        // pick a library house that fits what's left of the row; the lot is exactly its width
+                        float left = BW * 0.5 - x;
+                        int start = int(rand(seed * 7919 + lot_id * 31 + 9) * libN);
+                        for (int t = 0; t < libN && t < 200 && proto < 0; t++) { int c2 = (start + t) % libN; if (libW[c2] <= left) proto = c2; }
+                        if (proto < 0) break;                          // nothing fits: the rest of the row is a side garden
+                        w = libW[proto];
+                    } else if (BW * 0.5 - (x + w) < lot_min * 0.7) w = BW * 0.5 - x;   // no library: last lot takes the remainder
+                    vector f0 = c + u * x + front * BD * 0.5, f1 = c + u * (x + w) + front * BD * 0.5;
+                    vector b0 = f0 - front * BD * 0.5, b1 = f1 - front * BD * 0.5;
+                    vector lc[] = array(f0, f1, b1, b0);
+                    // keep lots wholly on this grid's side of the avenue, clear of the contour road, inside the area
+                    int ok = 1;
+                    foreach (vector q; lc) {
+                        if (nb_side(q, av_o, ang_d) * want_side < AW * 0.5) ok = 0;
+                        if (abs(q.x) > S * 0.5 || abs(q.z) > S * 0.5) ok = 0;
+                        if (len(ring) > 0 && ring_dist(q, ring) < SW * 0.5) ok = 0;
+                    }
+                    vector fm = (f0 + f1) * 0.5;
+                    float gy0 = nb_height(fm.x, fm.z, hx, hz, hh, hr, tilt_x, tilt_z);
+                    if (ok && !(hc > 0 && gy0 > hc)) {
+                        int lp = addprim(0, "poly");
+                        foreach (vector q; lc) addvertex(0, lp, addpoint(0, set(q.x, nb_height(q.x, q.z, hx, hz, hh, hr, tilt_x, tilt_z) + 0.05, q.z)));
+                        setprimgroup(0, "lots", lp, 1);
+                        setprimattrib(0, "lot_id", lp, lot_id); setprimattrib(0, "block_id", lp, block_id);
+                        setprimattrib(0, "grid", lp, g); setprimattrib(0, "front", lp, front);
+                        setprimattrib(0, "frontage", lp, w); setprimattrib(0, "depth", lp, BD * 0.5);
+                        setprimattrib(0, "front_mid", lp, set(fm.x, gy0, fm.z)); setprimattrib(0, "ground_y", lp, gy0);
+                        setprimattrib(0, "house_seed", lp, seed * 10007 + lot_id);
+                        setprimattrib(0, "proto", lp, proto);
+                        // set the facade back so the stoop / bays end ~1.5 m into the sidewalk (SF stoops reach the sidewalk)
+                        float sb = proto >= 0 ? max(0.0, libF[proto] - 1.5) : 0.0;
+                        setprimattrib(0, "setback", lp, sb);
+                        // back garden: from just behind the house to the back of the lot (SF's green mid-block)
+                        float hd = proto >= 0 ? libD[proto] : 10.0;
+                        float yard_d = BD * 0.5 - sb - hd - 0.5;
+                        if (yard_d > 1.5) {
+                            vector y0 = f0 - front * (sb + hd + 0.5), y1 = f1 - front * (sb + hd + 0.5);
+                            vector yc[] = array(y0, y1, b1, b0);
+                            int yp = addprim(0, "poly");
+                            foreach (vector q; yc) addvertex(0, yp, addpoint(0, set(q.x, nb_height(q.x, q.z, hx, hz, hh, hr, tilt_x, tilt_z) + 0.08, q.z)));
+                            setprimgroup(0, "yards", yp, 1);
+                            setprimattrib(0, "lot_id", yp, lot_id); setprimattrib(0, "yard_d", yp, yard_d);
+                            // 0-2 trees per garden, kept off the back fence and the house
+                            int ntree = int(rand(seed * 613 + lot_id * 17) * chf("yard_trees") * 2.0 + 0.5);
+                            for (int k2 = 0; k2 < ntree && k2 < 3; k2++) {
+                                float ua = fit01(rand(seed * 619 + lot_id * 23 + k2), 0.2, 0.8), va = fit01(rand(seed * 631 + lot_id * 29 + k2), 0.25, 0.85);
+                                vector tp = lerp(lerp(y0, y1, ua), lerp(b0, b1, ua), va);
+                                float cr = fit01(rand(seed * 641 + lot_id * 31 + k2), 1.8, 4.2);
+                                if (yard_d < cr * 2.0) continue;
+                                int tpt = addpoint(0, set(tp.x, nb_height(tp.x, tp.z, hx, hz, hh, hr, tilt_x, tilt_z), tp.z));
+                                setpointgroup(0, "trees", tpt, 1);
+                                setpointattrib(0, "pscale", tpt, cr);
+                                setpointattrib(0, "tree_h", tpt, cr * fit01(rand(seed * 653 + lot_id * 37 + k2), 1.8, 2.6));
+                                setpointattrib(0, "tree_seed", tpt, seed * 997 + lot_id * 7 + k2);
+                            }
+                        }
+                    }
+                    lot_id++;
+                    x += w;
+                }
+            }
+        }
+        block_id++;
+    }
+}
+i@n_blocks = block_id; i@n_lots = lot_id;

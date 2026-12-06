@@ -34,3 +34,6 @@ CLAUDE.local.md
 mcp_headless.log
 # generated USD package (usd_publish.py)
 usd_publish/
+# generated house library (build_house_library.py)
+library/
+isaac_test/

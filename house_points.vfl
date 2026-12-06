@@ -1,0 +1,31 @@
+// =====================================================================
+// house_points  —  Attribute Wrangle, Run Over: Detail (input 0: sf_layout plan, input 1: house library points)
+// One point per lot that has a library house: where the house goes and which way it faces.
+//   P       facade centre-left origin: the library houses are modelled with x 0..W along the street, y up,
+//           facade at z = 0 facing +z; so P = lot front middle - (house x axis) * W/2 - front * setback, on the ground
+//   orient  house +x along the street, +y up, +z toward the street (front)
+//   i@proto, s@file, i@lot_id, f@W, f@setback
+// =====================================================================
+#include "nb_lib.h"
+float hx[] = detail(0, "hill_x"), hz[] = detail(0, "hill_z"), hh[] = detail(0, "hill_h"), hr[] = detail(0, "hill_r");
+float tx = detail(0, "tilt_x"), tz = detail(0, "tilt_z");
+for (int pr = 0; pr < nprimitives(0); pr++) {
+    if (!inprimgroup(0, "lots", pr)) continue;
+    int proto = prim(0, "proto", pr);
+    if (proto < 0) continue;
+    vector f = prim(0, "front", pr), fm = prim(0, "front_mid", pr);
+    float W = point(1, "W", proto), sb = prim(0, "setback", pr);
+    vector up = {0, 1, 0};
+    vector hxa = normalize(cross(up, f));                 // house x axis (x = y cross z)
+    vector P = fm - hxa * W * 0.5 - f * sb;
+    P.y = nb_height(fm.x - f.x * sb, fm.z - f.z * sb, hx, hz, hh, hr, tx, tz);
+    int pt = addpoint(0, P);
+    setpointattrib(0, "orient", pt, quaternion(set(hxa, up, f)));
+    setpointattrib(0, "proto", pt, proto);
+    string fname = point(1, "file", proto);
+    int lot = prim(0, "lot_id", pr);
+    setpointattrib(0, "file", pt, fname);
+    setpointattrib(0, "lot_id", pt, lot);
+    setpointattrib(0, "W", pt, W); setpointattrib(0, "setback", pt, sb);
+    setpointgroup(0, "house_pts", pt, 1);
+}
