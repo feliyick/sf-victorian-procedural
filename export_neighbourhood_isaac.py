@@ -41,12 +41,15 @@ os.makedirs(OUT)
 CLASS_IDS = {'background': 0, 'wall': 1, 'window': 2, 'door': 3, 'garage': 4, 'bay': 5, 'stairs': 6, 'porch': 7, 'roof': 8,
              'ornament': 9, 'house_number': 10, 'road': 11, 'sidewalk': 12, 'vegetation': 13, 'street_furniture': 14,
              'distant_building': 15, 'doorbell': 16, 'terrain': 0}
-def label(prim, cls):
-    prim.AddAppliedSchema('SemanticsLabelsAPI:class')
-    prim.CreateAttribute('semantics:labels:class', Sdf.ValueTypeNames.TokenArray).Set([cls])
-    prim.AddAppliedSchema('SemanticsAPI:Semantics')
-    prim.CreateAttribute('semantic:Semantics:params:semanticType', Sdf.ValueTypeNames.String).Set('class')
-    prim.CreateAttribute('semantic:Semantics:params:semanticData', Sdf.ValueTypeNames.String).Set(cls)
+def label(prim, cls, taxonomy='class'):
+    # Isaac reads both forms. Labels inherit down the tree and Replicator joins them ("bay,window"), so class labels go
+    # on LEAF meshes only, and which-house goes in its own taxonomy ("house"), never mixed into "class".
+    prim.AddAppliedSchema('SemanticsLabelsAPI:' + taxonomy)
+    prim.CreateAttribute('semantics:labels:' + taxonomy, Sdf.ValueTypeNames.TokenArray).Set([cls])
+    inst = 'Semantics' if taxonomy == 'class' else 'Semantics_' + taxonomy
+    prim.AddAppliedSchema('SemanticsAPI:' + inst)
+    prim.CreateAttribute('semantic:%s:params:semanticType' % inst, Sdf.ValueTypeNames.String).Set(taxonomy)
+    prim.CreateAttribute('semantic:%s:params:semanticData' % inst, Sdf.ValueTypeNames.String).Set(cls)
 def fix_subsets(stage, root):
     for p in Usd.PrimRange(stage.GetPrimAtPath(root)):
         if p.GetTypeName() == 'GeomSubset':
@@ -81,12 +84,18 @@ for f in used:
     if not hroot:                                  # SOP Import may nest under its own prim; find the /house root
         raise SystemExit('no /house in %s' % f)
     fix_subsets(st, '/house')
-    Usd.ModelAPI(hroot).SetKind(Kind.Tokens.component); label(hroot, 'house')
+    Usd.ModelAPI(hroot).SetKind(Kind.Tokens.component)
     for p in Usd.PrimRange(hroot):
         if p.GetTypeName() == 'Xform' and p != hroot:
             m = OBJ.match(p.GetName())
-            if m and m.group(1) in CLASS_IDS:
-                label(p, m.group(1)); Usd.ModelAPI(p).SetKind(Kind.Tokens.subcomponent)
+            if m and m.group(1) in CLASS_IDS: Usd.ModelAPI(p).SetKind(Kind.Tokens.subcomponent)
+        elif p.GetTypeName() in ('Mesh', 'BasisCurves'):
+            # the class of a mesh = its nearest named ancestor (door_300/geo -> door, bay_100/window_201/geo -> window)
+            q = p.GetParent()
+            while q and q != hroot:
+                m = OBJ.match(q.GetName())
+                if m and m.group(1) in CLASS_IDS: label(p, m.group(1)); break
+                q = q.GetParent()
     src = st.Flatten()
     lay = Sdf.Layer.CreateNew(os.path.join(SHARED, 'houses', f.replace('.bgeo.sc', '.usd')))
     Sdf.CopySpec(src, '/house', lay, '/house')
@@ -187,7 +196,9 @@ for path, cls in (('/World/content/ground/road', 'road'), ('/World/content/stree
                   ('/World/content/streets/kerb', 'sidewalk'), ('/World/content/gardens', 'vegetation'), ('/World/content/parks', 'vegetation'),
                   ('/World/content/trees', 'vegetation')):
     p = sc.GetPrimAtPath(path)
-    if p: label(p, cls)
+    if not p: continue
+    for q in Usd.PrimRange(p):
+        if q.GetTypeName() in ('Mesh', 'PointInstancer'): label(q, cls)
 UsdGeom.Xform.Define(sc, '/World/content/houses')
 for lot, f, P, q in houses:
     hpth = '/World/content/houses/house_%04d' % lot
@@ -198,6 +209,7 @@ for lot, f, P, q in houses:
     x.AddTransformOp().Set(m)
     x.GetPrim().GetReferences().AddReference('../houses/' + f.replace('.bgeo.sc', '.usd'))
     x.GetPrim().CreateAttribute('sfh:lot_id', Sdf.ValueTypeNames.Int).Set(int(lot))
+    label(x.GetPrim(), 'house_%04d' % lot, taxonomy='house')       # which house, as its own taxonomy
 # materials: the .mtlx, and a binding over on every material subset (authored here in the root layer)
 looks = sc.DefinePrim('/World/Looks'); looks.GetReferences().AddReference('../materials/house_materials.mtlx', '/MaterialX')
 nb = 0
