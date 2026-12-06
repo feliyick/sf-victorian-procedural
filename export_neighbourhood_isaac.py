@@ -24,8 +24,10 @@ ap.add_argument('--mtlx', default=os.path.join(HERE, 'materials', 'house_materia
 ap.add_argument('--mdl', default=os.path.join(HERE, 'materials', 'mdl_isaac'),
                 help='Isaac-compatible MDL (materials/build_mdl.py --no-support --isaac-compat, MaterialX 1.39.5)')
 ap.add_argument('--room-glow', type=float, default=20.0, help='room (window interior) emission in Isaac (MaterialX value 1.0)')
+ap.add_argument('--closeups', default='28,29', help='lot ids that get a straight-on close-up camera')
 a = ap.parse_args()
 OUT = os.path.abspath(a.out or os.path.join(HERE, 'isaac_export', 'sf_seed%d' % a.seed))
+CLOSEUPS = {int(v) for v in a.closeups.split(',') if v.strip()}
 t0 = time.time()
 import hou
 from pxr import Usd, UsdGeom, UsdShade, UsdLux, Sdf, Gf, Kind, Vt
@@ -283,6 +285,19 @@ for pt in hp.findPointGroup('sec_cams').points():
     cam.GetPrim().CreateAttribute('sfh:hfov_deg', Sdf.ValueTypeNames.Float).Set(110.0)
     cam.GetPrim().CreateAttribute('sfh:mount', Sdf.ValueTypeNames.String).Set(nm)
     cams.append(cpath)
+# close-up cameras: straight at a few houses' facades from across the street, eye height (window glow, detail checks)
+for lot, f, P, q in houses:
+    if int(lot) not in CLOSEUPS: continue
+    rot = hou.Quaternion(q[0], q[1], q[2], q[3]).extractRotationMatrix3()
+    hxa, fz = hou.Vector3(1, 0, 0) * rot, hou.Vector3(0, 0, 1) * rot          # house x axis, facade normal
+    W = [r for r in json.load(open(os.path.join(HERE, 'library', 'houses', 'library.json'))) if r['file'] == f][0]['W']
+    eye = P + hxa * (W * 0.5) + fz * 16.0 + hou.Vector3(0, 1.6, 0)
+    look = (P + hxa * (W * 0.5) + hou.Vector3(0, 6.0, 0)) - eye; look = look.normalized()
+    zc = -look; xc = hou.Vector3(0, 1, 0).cross(zc).normalized(); yc = zc.cross(xc)
+    cc = UsdGeom.Camera.Define(sc, '/World/content/cam_close_%04d' % lot)
+    cc.AddTransformOp().Set(Gf.Matrix4d(xc[0], xc[1], xc[2], 0, yc[0], yc[1], yc[2], 0, zc[0], zc[1], zc[2], 0, eye[0], eye[1], eye[2], 1))
+    cc.CreateFocalLengthAttr(20.0); cc.CreateHorizontalApertureAttr(36.0); cc.CreateVerticalApertureAttr(20.25)
+    cc.CreateClippingRangeAttr(Gf.Vec2f(0.1, 5000))
 # overview camera: high three-quarter view of the whole neighbourhood (Houdini Y-up content space)
 ov = UsdGeom.Camera.Define(sc, '/World/content/cam_overview')
 dist = S * 0.62; yaw, pitch = 35.0, 34.0
