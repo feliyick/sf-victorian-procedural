@@ -40,3 +40,4 @@ isaac_test/
 # generated MDL (materials/build_mdl.py)
 materials/mdl/
 isaac_export/
+materials/mdl_isaac/
