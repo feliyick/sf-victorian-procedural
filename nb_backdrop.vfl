@@ -24,8 +24,8 @@ function float bd_h(float x, z, S; float hx[], hz[], hh[], hr[]; float tx, tz; f
     float w = smooth(0, 1, (outside(x, z, S) - 60) / 500);
     return nb_height(x, z, hx, hz, hh, hr, tx, tz) + w * (hill_far(x, z, fx, fz, fh, fr) + 6 * noise(set(x, 0, z) * 0.004));
 }
-function vector haze(vector srgb; float d) {
-    return lerp(srgb, {0.70, 0.76, 0.84}, clamp(d / 2600.0, 0, 0.75));
+function vector haze(vector srgb; float d) {                       // aerial perspective: fades toward the horizon sky
+    return lerp(srgb, {0.74, 0.79, 0.86}, clamp(1 - exp(-max(d - 250, 0) / 1100.0), 0, 0.88));
 }
 function void tagp(int pr; string grp, mat; vector srgb; int sid) {
     setprimgroup(0, grp, pr, 1); setprimattrib(0, "material", pr, mat);
@@ -43,6 +43,16 @@ function void bbox(vector c; vector u, v; float lu, lv, base, h; string grp, mat
     for (int f = 0; f < 4; f++) {
         int pr = addprim(0, "poly", addpoint(0, P[quads[f * 4]]), addpoint(0, P[quads[f * 4 + 3]]), addpoint(0, P[quads[f * 4 + 2]]), addpoint(0, P[quads[f * 4 + 1]]));
         tagp(pr, grp, mat, f % 2 ? srgb * 0.9 : srgb, sid);
+    }
+    // a dark window band per floor on the two long sides (reads as rows of windows from far away)
+    for (int f = 0; f < 4; f += 2) {
+        vector out = v * (f == 0 ? -1 : 1);
+        for (float y = 1.4; y < h - 1.2; y += 3.2) {
+            vector a = c + out * (lv * 0.5 + 0.05) - u * (lu * 0.5 - 0.6), b = c + out * (lv * 0.5 + 0.05) + u * (lu * 0.5 - 0.6);
+            int pr = addprim(0, "poly", addpoint(0, set(a.x, base + y, a.z)), addpoint(0, set(b.x, base + y, b.z)),
+                             addpoint(0, set(b.x, base + y + 1.3, b.z)), addpoint(0, set(a.x, base + y + 1.3, a.z)));
+            tagp(pr, grp, "glass_dark", lerp(srgb * 0.25, srgb, 0.5), sid);
+        }
     }
     int top = addprim(0, "poly", addpoint(0, P[4]), addpoint(0, P[6]), addpoint(0, P[7]), addpoint(0, P[5]));
     tagp(top, grp, "roof", roof, sid);
@@ -118,7 +128,7 @@ for (int bj = -nb; bj <= nb; bj++) for (int bi = -nb; bi <= nb; bi++) {
             }
             float e = 6.0;
             float slope = abs(bd_h(bc.x + e, bc.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr) - bd_h(bc.x - e, bc.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr)) / (2 * e);
-            if (slope < 0.22) {
+            if (slope < 0.22 && rand(s + 0.75) > 0.15) {                      // a few gaps (side yards, lots under construction)
                 vector col = haze(pal[int(rand(s + 0.5) * len(pal)) % len(pal)], dist);
                 bbox(bc, U, V, lu - 0.3, 12.0, base, lerp(8.0, 13.5, rand(s + 0.25)), "bd_city", "siding", col, haze({0.30, 0.30, 0.32}, dist), 15);
                 nbox++;

@@ -98,7 +98,14 @@ lib = hou.text.expandString('$HIP/library/houses/')
 tmp = geo                                  # temporary export nodes live beside the plan, in memory only (never saved)
 fsop = tmp.createNode('file');
 lop = hou.node('/stage').createNode('sopimport')
-lop.parm('soppath').set(fsop.path())
+# split n-gons into convex triangles / quads before USD: a house's facade wall is ONE polygon with the flat windows cut
+# in as keyholes (house 28: a 54-gon). Karma triangulates it properly; RTX does not and fills the openings, so flat
+# windows showed the wall, by day and night. The Divide SOP's convex split keeps the holes.
+fdiv = tmp.createNode('divide', 'convex_split'); fdiv.setInput(0, fsop)
+fdiv.parm('convex').set(1)
+if fdiv.parm('usemaxsides'): fdiv.parm('usemaxsides').set(1)
+if fdiv.parm('numsides'): fdiv.parm('numsides').set(4)
+lop.parm('soppath').set(fdiv.path())
 for k, v in (('enable_pathprefix', 1), ('pathprefix', '/house'), ('enable_partitionattribs', 1), ('partitionattribs', 'material'),
              ('enable_attribs', 1), ('attribs', ATTRS)):
     lop.parm(k).set(v)
