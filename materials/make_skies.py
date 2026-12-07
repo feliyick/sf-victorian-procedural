@@ -16,7 +16,7 @@ a = ap.parse_args()
 OIIO = '/Applications/Houdini/Houdini20.5.370/Frameworks/Houdini.framework/Versions/20.5/Resources/bin/hoiiotool'
 #          zenith               mid (30 deg)          horizon               ground
 SKIES = {'morning': ((0.22, 0.34, 0.62), (0.50, 0.56, 0.74), (0.98, 0.80, 0.62), (0.20, 0.19, 0.17)),
-         'midday':  ((0.16, 0.32, 0.70), (0.36, 0.52, 0.82), (0.72, 0.80, 0.90), (0.24, 0.23, 0.21)),
+         'midday':  ((0.07, 0.19, 0.58), (0.20, 0.37, 0.74), (0.62, 0.73, 0.88), (0.24, 0.23, 0.21)),   # deeper: Isaac read the first one as white
          'dusk':    ((0.06, 0.07, 0.20), (0.30, 0.20, 0.38), (1.00, 0.46, 0.20), (0.06, 0.05, 0.05)),
          'night':   ((0.003, 0.005, 0.016), (0.008, 0.012, 0.03), (0.03, 0.035, 0.06), (0.004, 0.004, 0.005))}
 W, H = 1024, 512
