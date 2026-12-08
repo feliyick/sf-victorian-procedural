@@ -35,6 +35,28 @@ function void paint(int pr; string grp; vector srgb) {
 }
 
 // is world point X (on a kerb-parallel line) within 'm' of a driveway?
+// outward offset of a convex XZ polygon by d (same as sf_streets)
+function vector[] offset_poly(vector poly[]; float d) {
+    int n = len(poly);
+    vector c = 0; foreach (vector p; poly) c += p; c /= max(n, 1);
+    vector o[], pa[], pd[];
+    for (int i = 0; i < n; i++) {
+        vector a = poly[i], b = poly[(i + 1) % n];
+        vector e = normalize(set(b.x - a.x, 0, b.z - a.z));
+        vector nrm = set(e.z, 0, -e.x);
+        if (dot(nrm, (a + b) * 0.5 - c) < 0) nrm = -nrm;
+        append(pa, a + nrm * d); append(pd, e);
+    }
+    for (int i = 0; i < n; i++) {
+        int j = (i + n - 1) % n;
+        vector p1 = pa[j], d1 = pd[j], p2 = pa[i], d2 = pd[i];
+        float den = d1.x * d2.z - d1.z * d2.x;
+        if (abs(den) < 1e-6) { append(o, p2); continue; }
+        float t = ((p2.x - p1.x) * d2.z - (p2.z - p1.z) * d2.x) / den;
+        append(o, p1 + d1 * t);
+    }
+    return o;
+}
 function int near_drive(vector X; float m; vector DPOS[], DAX[]; float DHALF[]) {
     for (int d = 0; d < len(DPOS); d++) {
         vector v = X - DPOS[d]; v.y = 0;
@@ -265,4 +287,50 @@ for (int h = 0; h < len(HP); h++) {
         setpointattrib(0, "orient", bp, quaternion(set(hxa, UP, f)));
         break;
     }
+}
+
+// ---------------- robot routes: one sidewalk loop per block, ~1.6 m in from the property line ----------------
+// (between the stoops, which reach up to 1.5 m into the sidewalk, and the tree wells / bins at the kerb). Corners
+// rounded (Chaikin), sampled ~1 m, on the sidewalk surface. Closed polys, group "robot_route", i@route_id, f@route_len.
+float RW = min(1.65, SWK * 0.55);
+int rid = 0;
+for (int pr = 0; pr < nprimitives(0) && pr < 20000; pr++) {
+    if (!inprimgroup(0, "blocks", pr)) continue;
+    int pts[] = primpoints(0, pr);
+    vector inner[];
+    foreach (int p; pts) { vector P = point(0, "P", p); append(inner, set(P.x, 0, P.z)); }
+    vector loop[] = offset_poly(inner, RW);
+    {                                                                  // pin each edge 1 m from its corners, so Chaikin
+        vector pin[];                                                  // rounds ~1 m, not a quarter of a 100 m edge
+        int n = len(loop);
+        for (int i = 0; i < n; i++) {
+            vector a = loop[i], b = loop[(i + 1) % n];
+            float L = distance(a, b);
+            append(pin, a);
+            if (L > 2.5) { append(pin, a + (b - a) * (1.0 / L)); append(pin, b - (b - a) * (1.0 / L)); }
+        }
+        loop = pin;
+    }
+    for (int it = 0; it < 3; it++) {                                   // Chaikin: round the corners
+        vector sm[];
+        int n = len(loop);
+        for (int i = 0; i < n; i++) { vector a = loop[i], b = loop[(i + 1) % n]; append(sm, lerp(a, b, 0.25)); append(sm, lerp(a, b, 0.75)); }
+        loop = sm;
+    }
+    vector samp[];
+    float total = 0;
+    int n = len(loop);
+    for (int i = 0; i < n; i++) {
+        vector a = loop[i], b = loop[(i + 1) % n];
+        float L = distance(a, b);
+        int k = max(1, int(ceil(L / 1.0)));
+        for (int j = 0; j < k; j++) append(samp, lerp(a, b, float(j) / k));
+        total += L;
+    }
+    int ids[];
+    foreach (vector v; samp) append(ids, addpoint(0, set(v.x, gh(v.x, v.z, hx, hz, hh, hr, tx, tz) + KH, v.z)));
+    int rp = addprim(0, "poly", ids);
+    setprimgroup(0, "robot_route", rp, 1);
+    setprimattrib(0, "route_id", rp, rid++);
+    setprimattrib(0, "route_len", rp, total);
 }

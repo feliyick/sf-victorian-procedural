@@ -92,7 +92,7 @@ cc.parm('python').set(open(os.path.join(HERE, 'cam_check.py')).read())
 cc.setInput(0, hp)
 hk = geo.createNode('python', 'houses_packed')               # packed disk prims = instanced houses
 hk.parm('python').set(open(os.path.join(HERE, 'houses_packed.py')).read())
-hk.setInput(0, cc)
+hk.setInput(0, hp)                                            # (cam_check only feeds the optional security cameras)
 outh = geo.createNode('null', 'OUT_HOUSES'); outh.setInput(0, hk)
 strs = geo.createNode('attribwrangle', 'sf_streets')          # sidewalks, kerbs, the curving hill road
 strs.parm('class').set(0); strs.parm('snippet').set(open(os.path.join(HERE, 'sf_streets.vfl')).read())
@@ -103,7 +103,7 @@ strs.setParmTemplateGroup(sptg)
 for nm in ('sidewalk_w', 'kerb_h', 'street_w', 'lamp_spacing'): strs.parm(nm).setExpression('ch("../NB_CONTROLS/%s")' % nm)
 dress = geo.createNode('attribwrangle', 'street_dress')       # driveways, markings, tree wells, car / hydrant / bin points
 dress.parm('class').set(0); dress.parm('snippet').set(open(os.path.join(HERE, 'street_dress.vfl')).read())
-dress.setInput(0, strs); dress.setInput(1, cc); dress.setInput(2, libsop)
+dress.setInput(0, strs); dress.setInput(1, hp); dress.setInput(2, libsop)
 dtg = dress.parmTemplateGroup()
 for nm in ('sidewalk_w', 'kerb_h', 'car_density', 'street_trees', 'bin_chance'): dtg.append(hou.FloatParmTemplate(nm, nm, 1))
 dtg.append(hou.IntParmTemplate('seed', 'seed', 1))
@@ -121,6 +121,9 @@ lamps = geo.createNode('blast', 'lamps_only'); lamps.setInput(0, dress)       # 
 lamps.parm('grouptype').set(3); lamps.parm('group').set('lamps'); lamps.parm('negate').set(1); lamps.parm('removegrp').set(0)
 outl = geo.createNode('null', 'OUT_LAMPS'); outl.setInput(0, lamps)
 outs = geo.createNode('null', 'OUT_STREETS'); outs.setInput(0, keep)
+rts = geo.createNode('blast', 'routes_only'); rts.setInput(0, dress)        # robot routes: sidewalk loops per block
+rts.parm('group').set('robot_route'); rts.parm('negate').set(1)
+outr = geo.createNode('null', 'OUT_ROUTES'); outr.setInput(0, rts)
 bd = geo.createNode('attribwrangle', 'nb_backdrop')           # terrain beyond the map, far hills, distant city, Sutro Tower
 bd.parm('class').set(0); bd.parm('snippet').set(open(os.path.join(HERE, 'nb_backdrop.vfl')).read())
 bd.setInput(0, out)
