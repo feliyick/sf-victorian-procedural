@@ -334,12 +334,14 @@ for f, P, q, groups in props:
                                        *[rot.at(2, c) for c in range(3)], 0, P[0], P[1], P[2], 1))
     x.GetPrim().GetReferences().AddReference('../props/' + f.replace('.bgeo.sc', '.usd'))
 # materials: the .mtlx, and a binding over on every material subset (authored here in the root layer)
-# everything that is not a house (ground, streets, tree/lamp prototypes) binds to scene-level MDL looks; house
-# subsets live inside instances, so Traverse() never visits them (their looks are inside each asset)
+# everything that is not a house or prop (ground, streets, tree/lamp prototypes) binds to scene-level MDL looks.
+# Houses and props bring their own looks (inside each asset; a house's room look carries the per-variant night glow),
+# so their subsets are skipped: plain references are traversed, and a binding here would override the asset's own.
 UsdGeom.Scope.Define(sc, '/World/Looks')
 scene_mats, nb = {}, 0
+OWN_LOOKS = ('/World/content/houses/', '/World/content/props/')
 for p in sc.Traverse():
-    if p.GetTypeName() == 'GeomSubset' and p.GetName().startswith('material_'):
+    if p.GetTypeName() == 'GeomSubset' and p.GetName().startswith('material_') and not str(p.GetPath()).startswith(OWN_LOOKS):
         mat = p.GetName()[len('material_'):]
         if mat not in MDL: continue
         if mat not in scene_mats: scene_mats[mat] = mdl_material(sc, '/World/Looks/' + mat, mat, '../materials/mdl/')
@@ -463,7 +465,7 @@ if (not a.instance_houses):                          # plain references: the roo
         sp = '/World/content/houses/house_%04d/Looks/room/Shader' % lot
         if sc.GetPrimAtPath(sp) and ROOM_EMISSION: glow_shaders.append(sp)
 TOD = {'morning': ((70, 0, 110), 2200, (1.0, 0.86, 0.70), 500, (0.75, 0.82, 1.0)),
-       'midday':  ((15, 0, 160), 4000, (1.0, 0.97, 0.92), 900, (0.80, 0.88, 1.0)),
+       'midday':  ((15, 0, 160), 4000, (1.0, 0.97, 0.92), 550, (0.80, 0.88, 1.0)),   # 900 rendered the sky near-white in Isaac
        'dusk':    ((80, 0, 250), 900,  (1.0, 0.55, 0.30), 250, (0.55, 0.50, 0.70)),
        'night':   ((60, 0, 300), 0.0,  (0.6, 0.7, 1.0),   25,  (0.25, 0.30, 0.55))}
 # gradient sky per time of day (materials/make_skies.py) on the dome: the visible sky AND its light. Each dome keeps the

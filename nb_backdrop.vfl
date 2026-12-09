@@ -25,7 +25,7 @@ function float bd_h(float x, z, S; float hx[], hz[], hh[], hr[]; float tx, tz; f
     return nb_height(x, z, hx, hz, hh, hr, tx, tz) + w * (hill_far(x, z, fx, fz, fh, fr) + 6 * noise(set(x, 0, z) * 0.004));
 }
 function vector haze(vector srgb; float d) {                       // aerial perspective: fades toward the horizon sky
-    return lerp(srgb, {0.74, 0.79, 0.86}, clamp(1 - exp(-max(d - 250, 0) / 1100.0), 0, 0.88));
+    return lerp(srgb, {0.56, 0.62, 0.70}, clamp(1 - exp(-max(d - 400, 0) / 1400.0), 0, 0.7));   // Isaac test: lighter washed to white
 }
 function void tagp(int pr; string grp, mat; vector srgb; int sid) {
     setprimgroup(0, grp, pr, 1); setprimattrib(0, "material", pr, mat);
@@ -107,8 +107,8 @@ for (int j = 0; j < n - 1; j++) for (int i = 0; i < n - 1; i++) {
 float ga = radians(chf("grid_a_deg")), BW = chf("block_w"), BD = chf("block_d"), SW = chf("street_w");
 vector U = set(cos(ga), 0, sin(ga)), V = set(-sin(ga), 0, cos(ga));
 float pu = BW + SW, pv = BD + SW;
-vector pal[] = array({0.86, 0.80, 0.70}, {0.70, 0.78, 0.86}, {0.88, 0.84, 0.62}, {0.74, 0.82, 0.70}, {0.86, 0.72, 0.74},
-                     {0.92, 0.91, 0.88}, {0.62, 0.68, 0.78}, {0.80, 0.70, 0.60});
+vector pal[] = array({0.74, 0.66, 0.54}, {0.52, 0.60, 0.70}, {0.78, 0.72, 0.48}, {0.56, 0.66, 0.52}, {0.72, 0.54, 0.56},
+                     {0.84, 0.82, 0.78}, {0.44, 0.50, 0.62}, {0.66, 0.54, 0.44});   // mid-tones: pastels read as white in Isaac
 int nb = int(CR / min(pu, pv)) + 1, nbox = 0;
 for (int bj = -nb; bj <= nb; bj++) for (int bi = -nb; bi <= nb; bi++) {
     vector c = U * (bi * pu + 37.0) + V * (bj * pv + 11.0);
