@@ -102,6 +102,7 @@ for (int p = 0; p < npoints(0) && p < 50000; p++) if (inpointgroup(0, "lamps", p
 // ---------------- houses: driveways (and the facts the rest needs) ----------------
 vector DPOS[], DAX[]; float DHALF[];                                 // driveway kerb-centre, along-axis, half width
 vector HP[], HX[], HF[]; float HW[], HSB[], HG0[], HG1[];
+vector SPOS[], SAX[]; float SHALF[];                                 // stoops: kerb-centre, along-axis, half width
 float F = 0.6;                                                        // flare
 for (int hp = 0; hp < npoints(1); hp++) {
     if (!inpointgroup(1, "house_pts", hp)) continue;
@@ -113,6 +114,10 @@ for (int hp = 0; hp < npoints(1); hp++) {
     float W = point(1, "W", hp), sb = point(1, "setback", hp);
     float g0 = point(2, "garage_x0", proto), g1 = point(2, "garage_x1", proto);
     append(HP, P); append(HX, hxa); append(HF, f); append(HW, W); append(HSB, sb); append(HG0, g0); append(HG1, g1);
+    float sx0 = point(2, "door_x0", proto), sx1 = point(2, "door_x1", proto);
+    if (point(2, "door_y0", proto) > 0.3 && sx1 > sx0) {          // raised entry: its stoop comes down onto the sidewalk
+        append(SPOS, P + f * sb + hxa * ((sx0 + sx1) * 0.5) + f * SWK); append(SAX, hxa); append(SHALF, (sx1 - sx0) * 0.5 + 0.6);
+    }
     if (g1 <= g0 + 0.5) continue;
     vector fm0 = P + f * sb;                                          // the lot front line, at u = 0
     // cut the sidewalk + kerb in front of the garage
@@ -221,7 +226,7 @@ for (int i = 0; i < NE; i++) {
     if (L > 30) {
         for (int tries = 0; tries < 6; tries++) {
             vector X = a + e * (4.5 + tries * 1.7) + n * (SWK - 0.45);
-            if (near_drive(X, 0.8, DPOS, DAX, DHALF) || near_any(X, 1.5, LP)) continue;
+            if (near_drive(X, 0.8, DPOS, DAX, DHALF) || near_drive(X, 0.3, SPOS, SAX, SHALF) || near_any(X, 1.5, LP)) continue;
             int hp = addpoint(0, set(X.x, gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH, X.z));
             setpointgroup(0, "hydrant_pts", hp, 1);
             setpointattrib(0, "prop_file", hp, sprintf("hydrant_%d.bgeo.sc", int(rr(SEED, i * 7 + 3) * 2)));
@@ -233,8 +238,8 @@ for (int i = 0; i < NE; i++) {
     // street trees in 1 m wells, about every 8 m
     for (float s = 6.0; s < L - 6.0 && TREED > 0; s += 7.0 + 3.0 * rr(SEED, i * 101 + int(s))) {
         if (rr(SEED, i * 211 + int(s * 3)) > TREED) continue;
-        vector X = a + e * s + n * (SWK - 0.8);
-        if (near_drive(X, 1.2, DPOS, DAX, DHALF) || near_any(X, 3.0, LP) || near_any(X, 2.0, HYD)) continue;
+        vector X = a + e * s + n * (SWK - 0.6);                       // well against the kerb, never in front of a stoop
+        if (near_drive(X, 1.2, DPOS, DAX, DHALF) || near_drive(X, 0.5, SPOS, SAX, SHALF) || near_any(X, 3.0, LP) || near_any(X, 2.0, HYD)) continue;
         int well = dquad(X - e * 0.5 - n * 0.5, X + e * 0.5 - n * 0.5, X + e * 0.5 + n * 0.5, X - e * 0.5 + n * 0.5, KH + 0.006, hx, hz, hh, hr, tx, tz);
         setprimgroup(0, "tree_well", well, 1); setprimattrib(0, "material", well, "soil");
         setprimattrib(0, "Cd", well, pow({0.24, 0.18, 0.13}, 2.2)); setprimattrib(0, "semantic_id", well, 13);
@@ -280,7 +285,7 @@ for (int h = 0; h < len(HP); h++) {
         float u = 1.2 + (HW[h] - 2.4) * rr(SEED, 5100 + h * 11 + tries);
         if (HG1[h] > HG0[h] && u > HG0[h] - F - 1.2 && u < HG1[h] + F + 1.2) continue;
         vector X = fm0 + hxa * u + f * (SWK - 0.55);
-        if (near_any(X, 1.6, TREES) || near_any(X, 1.5, LP) || near_any(X, 1.5, HYD)) continue;
+        if (near_drive(X, 1.0, SPOS, SAX, SHALF) || near_any(X, 1.6, TREES) || near_any(X, 1.5, LP) || near_any(X, 1.5, HYD)) continue;
         int bp = addpoint(0, set(X.x, gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH, X.z));
         setpointgroup(0, "bin_pts", bp, 1);
         setpointattrib(0, "prop_file", bp, "bins.bgeo.sc");
@@ -290,7 +295,8 @@ for (int h = 0; h < len(HP); h++) {
 }
 
 // ---------------- robot routes: one sidewalk loop per block, ~1.6 m in from the property line ----------------
-// (between the stoops, which reach up to 1.5 m into the sidewalk, and the tree wells / bins at the kerb). Corners
+// (between the stoops, which reach up to 1.5 m into the sidewalk, and the tree wells / bins at the kerb, which keep
+// out of the stoops' fronts; route_clear then eases the loop round each stoop). Corners
 // rounded (Chaikin), sampled ~1 m, on the sidewalk surface. Closed polys, group "robot_route", i@route_id, f@route_len.
 float RW = min(1.65, SWK * 0.55);
 int rid = 0;

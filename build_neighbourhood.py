@@ -123,7 +123,10 @@ outl = geo.createNode('null', 'OUT_LAMPS'); outl.setInput(0, lamps)
 outs = geo.createNode('null', 'OUT_STREETS'); outs.setInput(0, keep)
 rts = geo.createNode('blast', 'routes_only'); rts.setInput(0, dress)        # robot routes: sidewalk loops per block
 rts.parm('group').set('robot_route'); rts.parm('negate').set(1)
-outr = geo.createNode('null', 'OUT_ROUTES'); outr.setInput(0, rts)
+rcl = geo.createNode('python', 'route_clear')                 # slide the routes round stoops (robot clearance)
+rcl.parm('python').set(open(os.path.join(HERE, 'route_clear.py')).read())
+rcl.setInput(0, rts); rcl.setInput(1, hp); rcl.setInput(2, dress)
+outr = geo.createNode('null', 'OUT_ROUTES'); outr.setInput(0, rcl)
 bd = geo.createNode('attribwrangle', 'nb_backdrop')           # terrain beyond the map, far hills, distant city, Sutro Tower
 bd.parm('class').set(0); bd.parm('snippet').set(open(os.path.join(HERE, 'nb_backdrop.vfl')).read())
 bd.setInput(0, out)

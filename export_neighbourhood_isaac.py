@@ -33,7 +33,7 @@ ap.add_argument('--room-glow', type=float, default=300.0, help='night room (wind
 ap.add_argument('--closeups', default='28,29', help='lot ids that get a straight-on close-up camera')
 ap.add_argument('--security-cams', action='store_true',
                 help='also export 3 security cameras per house (cam_check mounts); off by default: the scene is filmed by the robot')
-ap.add_argument('--robot-cam-h', type=float, default=1.2,
+ap.add_argument('--robot-cam-h', type=float, default=1.1,
                 help='robot eye height above the sidewalk (Sprout ZED ~1.1 m, Unitree G1 head ~1.25 m)')
 ap.add_argument('--robot-speed', type=float, default=1.4, help='walking speed of cam_robot along its route (m/s)')
 ap.add_argument('--instance-houses', action='store_true',
