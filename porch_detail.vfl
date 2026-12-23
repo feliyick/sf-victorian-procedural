@@ -109,6 +109,10 @@ if (porch) {
 }
 
 // ---------- stairs: dress the newels + landing nosing ----------
+// everything made here belongs to the stairs, not the porch: i@stair_dress = 1 (the neighbourhood's per-lot stairs,
+// stair_kit.py, move it with the stairs). Two marker prims bracket the range of prims this section creates.
+addprimattrib(0, "stair_dress", 0);
+int dress_mark0 = addprim(0, "poly");
 for (int p = 0; p < npoints(2); p++) {
     string nm = point(2, "name", p);
     vector P  = point(2, "P", p), S = point(2, "scale", p);
@@ -173,3 +177,6 @@ for (int p = 0; p < npoints(2); p++) {
         add_box(set(P.x - hx - 0.02, top - 0.05, zf - 0.02), set(P.x + hx + 0.02, top, zf + 0.035), "trim");   // nosing
     }
 }
+int dress_mark1 = addprim(0, "poly");
+for (int k = dress_mark0 + 1; k < dress_mark1 && k < dress_mark0 + 200000; k++) setprimattrib(0, "stair_dress", k, 1);
+removeprim(0, dress_mark1, 1); removeprim(0, dress_mark0, 1);

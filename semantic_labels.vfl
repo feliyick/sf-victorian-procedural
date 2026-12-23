@@ -74,7 +74,17 @@ else if (BRANCH == "bays") {
     if (glazing) { sem = 2; inst = 200 + j; parent = 100 + col; }
     else { sem = 5; inst = 100 + col; }
 }
-else if (BRANCH == "door")         { sem = 3; inst = 300; }
+else if (BRANCH == "door") {
+    sem = 3; inst = 300;
+    // flats: each unit's door (leaf, frame, transom) is its own object, door_300 / 301 / 302; the entry surround stays 300
+    string eps = "op:" + opfullpath("../entry_params");
+    if (detail(eps, "units") > 1 && (inprimgroup(0, "door", @primnum) || inprimgroup(0, "door_frame", @primnum)
+                                     || inprimgroup(0, "glass", @primnum))) {
+        float ux1[] = detail(eps, "unit_x1");
+        float fwl = ch("../entry_door/frame_w");
+        for (int u = 0; u < len(ux1); u++) if (v@P.x <= ux1[u] + fwl + 0.02) { inst = 300 + u; break; }
+    }
+}
 else if (BRANCH == "doorbell")     { sem = 16; inst = 350; parent = 300; }
 else if (BRANCH == "porch")        { sem = 7; inst = 400; }
 else if (BRANCH == "porch_detail") { sem = inprimgroup(0, "ornament", @primnum) ? 9 : 7; inst = 400; }

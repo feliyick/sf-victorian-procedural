@@ -38,12 +38,28 @@ variants, houses = {}, []
 grp = hpg.findPointGroup('house_pts')
 for pt in (grp.points() if grp else []):
     f = pt.attribValue('file')
+    sf = pt.attribValue('stair_file') if hpg.findPointAttrib('stair_file') else ''
+    if sf: f = f + '|' + sf                      # the house without its stairs + this lot's own stairs (stair_kit.py)
     if f not in variants:
-        g = hou.Geometry(); g.loadFromFile(lib + f); variants[f] = (footprint(g), g.boundingBox().sizevec().length() * 0.5 + 2.0)
+        g = hou.Geometry(); g.loadFromFile(lib + f.split('|')[0])
+        if sf:
+            gs = hou.Geometry(); gs.loadFromFile(hou.text.expandString('$HIP/library/stairs/') + sf); g.merge(gs)
+        variants[f] = (footprint(g), g.boundingBox().sizevec().length() * 0.5 + 2.0)
     q = pt.attribValue('orient')
     m = hou.Matrix4(hou.Quaternion(q[0], q[1], q[2], q[3]).extractRotationMatrix3())
     m.setAt(3, 0, pt.position()[0]); m.setAt(3, 1, pt.position()[1]); m.setAt(3, 2, pt.position()[2])
-    houses.append((pt.position(), m.inverted(), variants[f][0], variants[f][1]))
+    cells = variants[f][0]
+    n = pt.attribValue('xsteps') if hpg.findPointAttrib('xsteps') else 0
+    if n > 0:                                    # extra bottom steps street_dress adds on a slope: their outline too
+        x0, x1, z0 = pt.attribValue('xx0'), pt.attribValue('xx1'), pt.attribValue('xz0')
+        z1 = z0 + n * 0.28
+        cells = {k: v.copy() for k, v in cells.items()}
+        ring = [(x, z0) for x in np.arange(x0, x1, 0.1)] + [(x, z1) for x in np.arange(x0, x1 + 0.05, 0.1)] + \
+               [(x0, z) for z in np.arange(z0, z1, 0.1)] + [(x1, z) for z in np.arange(z0, z1, 0.1)]
+        for x, z in ring:
+            k = (int(math.floor(x / CELL)), int(math.floor(z / CELL)))
+            cells[k] = np.vstack([cells[k], [[x, z]]]) if k in cells else np.array([[x, z]])
+    houses.append((pt.position(), m.inverted(), cells, variants[f][1]))
 
 R = 3                                            # search 3 cells (1.5 m) round the query: gaps beyond that don't matter
 def house_gap(P):

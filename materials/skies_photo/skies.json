@@ -1,0 +1,46 @@
+{
+ "morning": {
+  "file": "sky_morning.exr",
+  "mean_luminance": 1.13421,
+  "source": "kloofendal_misty_morning_puresky",
+  "license": "CC0 (polyhaven.com)",
+  "sun_clamp": 2.461,
+  "source_peak": 1.7,
+  "energy_clamped": 0.0,
+  "sun_u": null,
+  "sun_el": null
+ },
+ "midday": {
+  "file": "sky_midday.exr",
+  "mean_luminance": 0.4478,
+  "source": "kloofendal_48d_partly_cloudy_puresky",
+  "license": "CC0 (polyhaven.com)",
+  "sun_clamp": 8.378,
+  "source_peak": 74752.3,
+  "energy_clamped": 0.59,
+  "sun_u": 0.5951,
+  "sun_el": 47.86
+ },
+ "dusk": {
+  "file": "sky_dusk.exr",
+  "mean_luminance": 1.38239,
+  "source": "belfast_sunset_puresky",
+  "license": "CC0 (polyhaven.com)",
+  "sun_clamp": 25.339,
+  "source_peak": 29.6,
+  "energy_clamped": 0.0,
+  "sun_u": null,
+  "sun_el": null
+ },
+ "night": {
+  "file": "sky_night.exr",
+  "mean_luminance": 0.33225,
+  "source": "kloppenheim_07_puresky",
+  "license": "CC0 (polyhaven.com)",
+  "sun_clamp": 1.779,
+  "source_peak": 27.6,
+  "energy_clamped": 0.001,
+  "sun_u": null,
+  "sun_el": null
+ }
+}

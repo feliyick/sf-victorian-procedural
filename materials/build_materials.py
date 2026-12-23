@@ -58,7 +58,10 @@ def section(title): lines.append('\n  <!-- ===== %s ===== -->' % title)
 
 # ---------------- shared inputs ----------------
 section('shared: world position, noise, palette colour')
-P = node('position', 'vector3', 'P', space=('string', 'world'))
+# v20: OBJECT space. Every pattern here assumes Houdini's y-up; the Isaac export is z-up (its content is rotated +90 X), so
+# in world space the clapboards ran vertically and the grime / brick base never showed. A mesh's own coordinates are
+# Houdini's frame everywhere (street meshes: Houdini world; houses: house-local, y = 0 at the house base).
+P = node('position', 'vector3', 'P', space=('string', 'object'))
 x = N(node('separate3', 'multioutput', 'sep', **{'in': P}).name, 'float', 'outx')
 sep_name = x.name
 y = N(sep_name, 'float', 'outy'); z = N(sep_name, 'float', 'outz')
@@ -86,6 +89,30 @@ shade = mul(mixf(1.0, 0.62, lap_shadow), add(mul(board, 0.06), 0.94))
 siding = cmul(cd, shade)
 grime = mul(near_ground, noise_big)
 siding = mixc(cmul(siding, 0.55), siding, mul(grime, 0.6))
+# v21: SF paint wear on painted wood (siding, trim). Isotropic noise in WORLD space (each house gets its own pattern, and
+# the noise doesn't care which axis is up); height and streak direction in object space (y up).
+#   chalk  broad patches of chalky, faded paint drifting to pale grey
+#   streak vertical dirt runs (noise stretched along y)
+#   peel   small flakes of paint gone to bare grey wood, more of them in the bottom 2 m
+Pw = node('position', 'vector3', 'Pw', space=('string', 'world'))
+wear_big = unit(node('fractal3d', 'float', 'wearbig', position=node('multiply', 'vector3', 'Pwb', in1=Pw, in2=F(0.35)),
+                     octaves=('integer', 3), amplitude=F(1)))
+chalk = mul(smooth(wear_big, 0.4, 0.85), 0.25)
+Pst = node('combine3', 'vector3', 'Pstreak', in1=mul(x, 7.0), in2=mul(y, 0.3), in3=mul(z, 7.0))
+streak = mul(smooth(unit(node('fractal3d', 'float', 'streakn', position=Pst, octaves=('integer', 3), amplitude=F(1))), 0.64, 0.88), 0.12)
+peel_n = unit(node('fractal3d', 'float', 'peeln', position=node('multiply', 'vector3', 'Pwp', in1=Pw, in2=F(6.0)),
+                   octaves=('integer', 4), amplitude=F(1)))
+peel = smooth(add(peel_n, mul(sub(1.0, smooth(y, 0.3, 1.5)), 0.10)), 0.77, 0.785)   # tuned: rare small flakes, mostly low
+bare_wood = cmul((0.50, 0.47, 0.41), add(mul(noise_small, 0.2), 0.85))
+# peeling only in the bottom 0.8 m (splash zone), only where the broad wear mask is high (most walls stay clean), and
+# low contrast: the exposed patch is the paint gone dull and grey, not pale wood (pale flakes read as spots)
+peel = mul(peel, mul(sub(1.0, smooth(y, 0.4, 0.8)), smooth(wear_big, 0.55, 0.7)))
+def weather(col, k):
+    col = mixc((0.80, 0.79, 0.76), col, mul(chalk, k))
+    col = mixc(cmul(col, 0.72), col, mul(streak, k))
+    dull = mixc(cmul(bare_wood, 0.9), cmul(col, 0.8), F(0.6))      # 60 % grey wood, 40 % darkened paint
+    return mixc(dull, col, mul(peel, k))
+siding = weather(siding, 1.0)
 
 u = add(x, z)                                                   # horizontal coordinate on front AND side walls
 row = floor(div(y, 0.0762))
@@ -107,6 +134,7 @@ material('siding',
 # ---------------- trim / sash / door ----------------
 section('trim, sash, door: painted wood')
 trim_col = mixc(cmul(cd, 0.7), cmul(cd, add(mul(noise_small, 0.04), 0.96)), mul(grime, 0.4))
+trim_col = weather(trim_col, 0.6)                               # v21: trim gets the same wear, lighter (repainted more often)
 material('trim', base_color=trim_col, specular=F(0.5), specular_roughness=add(mul(noise_small, 0.1), 0.3))
 material('sash', base_color=cd, specular=F(0.5), specular_roughness=F(0.25))
 material('door', base_color=cd, specular=F(0.5), specular_roughness=F(0.3), coat=F(1.0), coat_roughness=F(0.08))
@@ -133,7 +161,8 @@ lit = node('geompropvalue', 'float', 'roomlit', geomprop=('string', 'lit'), defa
 glow_t = node('geompropvalue', 'float', 'glowt', geomprop=('string', 'glow_t'), default=F(0.5))
 glow_t = mul(glow_t, glow_t)                                                                # most rooms warm, a few whiter
 cd_lum = node('dotproduct', 'float', 'cdlum', in1=node('convert', 'vector3', 'cdvec', **{'in': cd}), in2=V(0.3, 0.55, 0.15))
-room_glow = cmul(mixc((1.0, 0.93, 0.82), (1.0, 0.58, 0.26), glow_t), mul(mul(lit, 1.4), node('max', 'float', 'glowfloor', in1=clamp01(mul(cd_lum, 14.0)), in2=F(0.45)) if ISAAC else clamp01(mul(cd_lum, 14.0))))   # floor / sides / shades glow by their own tone                     # warm incandescent interior, only where lit = 1
+room_glow = cmul(mixc((1.0, 0.72, 0.42) if ISAAC else (1.0, 0.93, 0.82), (1.0, 0.50, 0.18) if ISAAC else (1.0, 0.58, 0.26), glow_t),   # Isaac: warmer (RTX tone mapping read the Karma pair as cream)
+            mul(mul(lit, 1.4), node('max', 'float', 'glowfloor', in1=clamp01(mul(cd_lum, 14.0)), in2=F(0.45)) if ISAAC else clamp01(mul(cd_lum, 14.0))))   # floor / sides / shades glow by their own tone                     # warm incandescent interior, only where lit = 1
 material('room', base_color=cmul(cd, 0.22) if ISAAC else cd, specular=F(0.05), specular_roughness=F(1.0),
          emission=F(1.0), emission_color=room_glow)     # always on: the sun drowns it by day, it carries the night          # the Dusk look turns emission up: lit rooms
 material('plant', base_color=cd, specular=F(0.3), specular_roughness=F(0.5), subsurface=F(0.2),
@@ -155,9 +184,12 @@ material('iron', base_color=mixc(rust_col, (0.035, 0.035, 0.04), iron_rust), met
 
 # ---------------- stone ----------------
 section('granite steps: speckled grey')
-speck = node('cellnoise3d', 'float', 'speck', position=P_fine)
-granite = mixc((0.72, 0.71, 0.68), (0.44, 0.43, 0.42), speck)
-granite = mixc((0.12, 0.12, 0.12), granite, ifgt(speck, 0.93, 1.0, 0.0))
+# v19: the 1.1 cm cells in full contrast read as pixel static on kerbs at robot distance; real granite is a fine (~5 mm)
+# grain of close greys with rare dark mica flecks
+P_grain = node('multiply', 'vector3', 'Pgrain', in1=P, in2=F(200.0))
+speck = node('cellnoise3d', 'float', 'speck', position=P_grain)
+granite = mixc((0.66, 0.65, 0.62), (0.53, 0.52, 0.50), speck)
+granite = mixc((0.22, 0.22, 0.22), granite, ifgt(speck, 0.975, 1.0, 0.0))
 material('granite', base_color=cmul(granite, add(mul(noise_big, 0.2), 0.9)), specular=F(0.5), specular_roughness=F(0.45))
 
 section('marble steps: white with grey veins (Italianate entries)')
@@ -181,7 +213,7 @@ shade = mul(sub(1.0, mul(edge, 0.5)), add(mul(scell, 0.12), 0.9))
 material('shingle', base_color=cmul(cd, shade), specular=F(0.35), specular_roughness=F(0.6))
 
 section('roof: weathered tar')
-Nw = node('normal', 'vector3', 'Nworld', space=('string', 'world'))
+Nw = node('normal', 'vector3', 'Nworld', space=('string', 'object'))   # v20: object space (see P)
 ny = N(node('separate3', 'multioutput', 'sepN', **{'in': Nw}).name, 'float', 'outy')
 slope_m = sub(1.0, smooth(node('absval', 'float', 'absny', **{'in': ny}), 0.9, 0.98))     # 1 on pitched roofs, 0 on flat
 rrow = floor(div(y, 0.18)); rfv = sub(div(y, 0.18), rrow)
@@ -205,12 +237,34 @@ material('concrete', base_color=concrete, specular=F(0.3), specular_roughness=F(
 section('asphalt: aggregate speckle over the patch colour, darker oily centre of each lane')
 agg = node('cellnoise3d', 'float', 'aggregate', position=P_fine)
 asphalt_shade = mul(add(mul(agg, 0.35), 0.8), add(mul(noise_big, 0.3), 0.85))
-material('asphalt', base_color=cmul(cd, asphalt_shade), specular=F(0.25),
-         specular_roughness=add(mul(noise_small, 0.15), 0.75))
+# v17: SF street wear. Cracks = the zero lines of a mid-scale noise (thin where n*n is ~0), only in worn areas;
+# most are sealed with black tar ("tar snakes", glossier); darker rectangular-ish repair patches (newer asphalt).
+crack_n = node('fractal3d', 'float', 'crackn', position=node('multiply', 'vector3', 'Pcrack', in1=P, in2=F(0.9)),
+               octaves=('integer', 3), amplitude=F(1))
+crack_line = sub(1.0, smooth(mul(crack_n, crack_n), 0.0, 0.00035))
+worn = smooth(unit(node('fractal3d', 'float', 'wornn', position=node('multiply', 'vector3', 'Pworn', in1=P, in2=F(0.07)),
+                        octaves=('integer', 2), amplitude=F(1))), 0.45, 0.62)
+crack = mul(crack_line, worn)
+patch = smooth(unit(node('fractal3d', 'float', 'patchn', position=node('multiply', 'vector3', 'Ppatch', in1=P, in2=V(0.11, 0.11, 0.05)),
+                         octaves=('integer', 2), amplitude=F(1))), 0.66, 0.70)
+asphalt_col = mixc(cmul(cd, mul(asphalt_shade, 0.68)), cmul(cd, asphalt_shade), patch)
+asphalt_col = mixc((0.025, 0.025, 0.027), asphalt_col, crack)
+material('asphalt', base_color=asphalt_col, specular=F(0.25),
+         specular_roughness=mixf(0.45, add(mul(noise_small, 0.15), 0.75), crack))
 
 section('sidewalk: concrete slabs, each slab tinted by Cd, stains from noise')
-material('sidewalk', base_color=cmul(cd, mul(add(mul(noise_big, 0.3), 0.82), add(mul(agg, 0.08), 0.96))),
-         specular=F(0.3), specular_roughness=F(0.85))
+# v17: blotchy stains (rain, leaf tannin, spills), dark old-gum spots, a slightly darker, smoother worn walking line
+# v18: at robot eye height (~1 m, grazing) the 2 m stains + 30 % broad tone read as lumps in the walk, and cellnoise
+#      gum was square: stains ~0.8 m and fainter, broad tone halved, gum = round Worley dots (~2 cm), rarer
+stain = smooth(unit(node('fractal3d', 'float', 'stainn', position=node('multiply', 'vector3', 'Pstain', in1=P, in2=F(1.2)),
+                         octaves=('integer', 4), amplitude=F(1))), 0.62, 0.82)
+gumd = node('worleynoise3d', 'float', 'gumw', position=node('multiply', 'vector3', 'Pgum', in1=P, in2=F(9.0)), jitter=F(0.8))   # 0.8: each dot stays inside its own cell
+gum = sub(1.0, smooth(gumd, 0.06, 0.09))                    # Worley distance in cells: < 0.06 cell (~0.7 cm radius) = a spot
+gum = mul(gum, smooth(node('cellnoise3d', 'float', 'gumcell', position=node('multiply', 'vector3', 'Pgumk', in1=P, in2=F(9.0))), 0.96, 0.961))  # ~4 % of cells: ~3 spots / m2
+sw_col = cmul(cd, mul(add(mul(noise_big, 0.15), 0.9), add(mul(agg, 0.08), 0.96)))
+sw_col = mixc(node('multiply', 'color3', 'stainc', in1=sw_col, in2=C(0.86, 0.85, 0.82)), sw_col, mul(stain, 0.7))
+sw_col = mixc((0.12, 0.12, 0.12), sw_col, mul(gum, 0.7))
+material('sidewalk', base_color=sw_col, specular=F(0.3), specular_roughness=mixf(0.72, 0.86, stain))
 
 section('soil / bark / leaves / painted metal / road paint')
 material('soil', base_color=cmul(cd, add(mul(noise_small, 0.4), 0.75)), specular=F(0.1), specular_roughness=F(1.0))

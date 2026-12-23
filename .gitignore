@@ -25,6 +25,8 @@ CASE_STUDY_DRAFT.md
 # only the material version the scene uses
 materials/house_materials*.mtlx
 !materials/house_materials_v16.mtlx
+!materials/house_materials_v17.mtlx
+!materials/house_materials_v17_isaac.mtlx
 *.bak
 # web renders: JPGs only (PNGs are the lossless masters, kept locally)
 render/portfolio/web/**/*.png
@@ -41,3 +43,12 @@ isaac_test/
 materials/mdl/
 isaac_export/
 materials/mdl_isaac/
+
+# third-party source models (large; credits in third_party/*/CREDITS.md)
+third_party/**/src/
+third_party/**/tex/
+third_party/**/usd/
+
+# generated sky domes (make_photo_skies.py / make_cloud_skies.py), large
+materials/skies_photo/*.exr
+materials/skies_clouds/*.exr

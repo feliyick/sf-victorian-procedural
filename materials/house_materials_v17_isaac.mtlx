@@ -1,0 +1,1485 @@
+<?xml version="1.0"?>
+<!-- house_materials.mtlx : procedural facade materials (no textures, no UVs).
+     Every pattern is built from WORLD position, so it works on any generated house.
+     Paint colours come from the displayColor primvar written by the paint SOP. -->
+<materialx version="1.38">
+
+  <!-- ===== shared: world position, noise, palette colour ===== -->
+  <position name="P_0" type="vector3">
+    <input name="space" type="string" value="world" />
+  </position>
+  <separate3 name="sep_1" type="multioutput">
+    <input name="in" type="vector3" nodename="P_0" />
+  </separate3>
+  <multiply name="Pbig_2" type="vector3">
+    <input name="in1" type="vector3" nodename="P_0" />
+    <input name="in2" type="float" value="0.6" />
+  </multiply>
+  <multiply name="Psmall_3" type="vector3">
+    <input name="in1" type="vector3" nodename="P_0" />
+    <input name="in2" type="float" value="4.0" />
+  </multiply>
+  <multiply name="Pfine_4" type="vector3">
+    <input name="in1" type="vector3" nodename="P_0" />
+    <input name="in2" type="float" value="90.0" />
+  </multiply>
+  <fractal3d name="fracbig_5" type="float">
+    <input name="position" type="vector3" nodename="Pbig_2" />
+    <input name="octaves" type="integer" value="4" />
+    <input name="amplitude" type="float" value="1.0" />
+  </fractal3d>
+  <multiply name="mul_6" type="float">
+    <input name="in1" type="float" nodename="fracbig_5" />
+    <input name="in2" type="float" value="0.5" />
+  </multiply>
+  <add name="add_7" type="float">
+    <input name="in1" type="float" nodename="mul_6" />
+    <input name="in2" type="float" value="0.5" />
+  </add>
+  <clamp name="clamp_8" type="float">
+    <input name="in" type="float" nodename="add_7" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="1.0" />
+  </clamp>
+  <fractal3d name="fracsmall_9" type="float">
+    <input name="position" type="vector3" nodename="Psmall_3" />
+    <input name="octaves" type="integer" value="4" />
+    <input name="amplitude" type="float" value="1.0" />
+  </fractal3d>
+  <multiply name="mul_10" type="float">
+    <input name="in1" type="float" nodename="fracsmall_9" />
+    <input name="in2" type="float" value="0.5" />
+  </multiply>
+  <add name="add_11" type="float">
+    <input name="in1" type="float" nodename="mul_10" />
+    <input name="in2" type="float" value="0.5" />
+  </add>
+  <clamp name="clamp_12" type="float">
+    <input name="in" type="float" nodename="add_11" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="1.0" />
+  </clamp>
+  <geompropvalue name="paintcolour_13" type="color3">
+    <input name="geomprop" type="string" value="displayColor" />
+    <input name="default" type="color3" value="0.5, 0.5, 0.5" />
+  </geompropvalue>
+  <smoothstep name="smooth_14" type="float">
+    <input name="in" type="float" nodename="sep_1" output="outy" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="1.2" />
+  </smoothstep>
+  <subtract name="sub_15" type="float">
+    <input name="in1" type="float" value="1.0" />
+    <input name="in2" type="float" nodename="smooth_14" />
+  </subtract>
+
+  <!-- ===== siding: painted clapboards, grime near the street, optional brick base ===== -->
+  <divide name="div_16" type="float">
+    <input name="in1" type="float" nodename="sep_1" output="outy" />
+    <input name="in2" type="float" value="0.15" />
+  </divide>
+  <floor name="floor_17" type="float">
+    <input name="in" type="float" nodename="div_16" />
+  </floor>
+  <subtract name="sub_18" type="float">
+    <input name="in1" type="float" nodename="div_16" />
+    <input name="in2" type="float" nodename="floor_17" />
+  </subtract>
+  <smoothstep name="smooth_19" type="float">
+    <input name="in" type="float" nodename="sub_18" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="0.12" />
+  </smoothstep>
+  <mix name="mix_20" type="float">
+    <input name="fg" type="float" value="1.0" />
+    <input name="bg" type="float" value="0.62" />
+    <input name="mix" type="float" nodename="smooth_19" />
+  </mix>
+  <multiply name="mul_21" type="float">
+    <input name="in1" type="float" nodename="sub_18" />
+    <input name="in2" type="float" value="0.06" />
+  </multiply>
+  <add name="add_22" type="float">
+    <input name="in1" type="float" nodename="mul_21" />
+    <input name="in2" type="float" value="0.94" />
+  </add>
+  <multiply name="mul_23" type="float">
+    <input name="in1" type="float" nodename="mix_20" />
+    <input name="in2" type="float" nodename="add_22" />
+  </multiply>
+  <multiply name="cmul_24" type="color3">
+    <input name="in1" type="color3" nodename="paintcolour_13" />
+    <input name="in2" type="float" nodename="mul_23" />
+  </multiply>
+  <multiply name="mul_25" type="float">
+    <input name="in1" type="float" nodename="sub_15" />
+    <input name="in2" type="float" nodename="clamp_8" />
+  </multiply>
+  <multiply name="cmul_26" type="color3">
+    <input name="in1" type="color3" nodename="cmul_24" />
+    <input name="in2" type="float" value="0.55" />
+  </multiply>
+  <multiply name="mul_27" type="float">
+    <input name="in1" type="float" nodename="mul_25" />
+    <input name="in2" type="float" value="0.6" />
+  </multiply>
+  <mix name="mixc_28" type="color3">
+    <input name="fg" type="color3" nodename="cmul_26" />
+    <input name="bg" type="color3" nodename="cmul_24" />
+    <input name="mix" type="float" nodename="mul_27" />
+  </mix>
+  <add name="add_29" type="float">
+    <input name="in1" type="float" nodename="sep_1" output="outx" />
+    <input name="in2" type="float" nodename="sep_1" output="outz" />
+  </add>
+  <divide name="div_30" type="float">
+    <input name="in1" type="float" nodename="sep_1" output="outy" />
+    <input name="in2" type="float" value="0.0762" />
+  </divide>
+  <floor name="floor_31" type="float">
+    <input name="in" type="float" nodename="div_30" />
+  </floor>
+  <divide name="div_32" type="float">
+    <input name="in1" type="float" nodename="add_29" />
+    <input name="in2" type="float" value="0.2032" />
+  </divide>
+  <modulo name="mod_33" type="float">
+    <input name="in1" type="float" nodename="floor_31" />
+    <input name="in2" type="float" value="2.0" />
+  </modulo>
+  <multiply name="mul_34" type="float">
+    <input name="in1" type="float" nodename="mod_33" />
+    <input name="in2" type="float" value="0.5" />
+  </multiply>
+  <add name="add_35" type="float">
+    <input name="in1" type="float" nodename="div_32" />
+    <input name="in2" type="float" nodename="mul_34" />
+  </add>
+  <floor name="floor_36" type="float">
+    <input name="in" type="float" nodename="add_35" />
+  </floor>
+  <subtract name="sub_37" type="float">
+    <input name="in1" type="float" nodename="add_35" />
+    <input name="in2" type="float" nodename="floor_36" />
+  </subtract>
+  <divide name="div_38" type="float">
+    <input name="in1" type="float" nodename="sep_1" output="outy" />
+    <input name="in2" type="float" value="0.0762" />
+  </divide>
+  <subtract name="sub_39" type="float">
+    <input name="in1" type="float" nodename="div_38" />
+    <input name="in2" type="float" nodename="floor_31" />
+  </subtract>
+  <smoothstep name="smooth_40" type="float">
+    <input name="in" type="float" nodename="sub_37" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="0.05" />
+  </smoothstep>
+  <smoothstep name="smooth_41" type="float">
+    <input name="in" type="float" nodename="sub_37" />
+    <input name="low" type="float" value="0.95" />
+    <input name="high" type="float" value="1.0" />
+  </smoothstep>
+  <subtract name="sub_42" type="float">
+    <input name="in1" type="float" value="1.0" />
+    <input name="in2" type="float" nodename="smooth_41" />
+  </subtract>
+  <multiply name="mul_43" type="float">
+    <input name="in1" type="float" nodename="smooth_40" />
+    <input name="in2" type="float" nodename="sub_42" />
+  </multiply>
+  <smoothstep name="smooth_44" type="float">
+    <input name="in" type="float" nodename="sub_39" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="0.09" />
+  </smoothstep>
+  <smoothstep name="smooth_45" type="float">
+    <input name="in" type="float" nodename="sub_39" />
+    <input name="low" type="float" value="0.91" />
+    <input name="high" type="float" value="1.0" />
+  </smoothstep>
+  <subtract name="sub_46" type="float">
+    <input name="in1" type="float" value="1.0" />
+    <input name="in2" type="float" nodename="smooth_45" />
+  </subtract>
+  <multiply name="mul_47" type="float">
+    <input name="in1" type="float" nodename="smooth_44" />
+    <input name="in2" type="float" nodename="sub_46" />
+  </multiply>
+  <multiply name="mul_48" type="float">
+    <input name="in1" type="float" nodename="mul_43" />
+    <input name="in2" type="float" nodename="mul_47" />
+  </multiply>
+  <floor name="floor_49" type="float">
+    <input name="in" type="float" nodename="add_35" />
+  </floor>
+  <combine3 name="brickid_50" type="vector3">
+    <input name="in1" type="float" nodename="floor_49" />
+    <input name="in2" type="float" nodename="floor_31" />
+    <input name="in3" type="float" value="0.0" />
+  </combine3>
+  <cellnoise3d name="brickcell_51" type="float">
+    <input name="position" type="vector3" nodename="brickid_50" />
+  </cellnoise3d>
+  <mix name="mixc_52" type="color3">
+    <input name="fg" type="color3" value="0.56, 0.25, 0.16" />
+    <input name="bg" type="color3" value="0.32, 0.12, 0.08" />
+    <input name="mix" type="float" nodename="brickcell_51" />
+  </mix>
+  <multiply name="mul_53" type="float">
+    <input name="in1" type="float" nodename="clamp_12" />
+    <input name="in2" type="float" value="0.3" />
+  </multiply>
+  <add name="add_54" type="float">
+    <input name="in1" type="float" nodename="mul_53" />
+    <input name="in2" type="float" value="0.85" />
+  </add>
+  <multiply name="cmul_55" type="color3">
+    <input name="in1" type="color3" nodename="mixc_52" />
+    <input name="in2" type="float" nodename="add_54" />
+  </multiply>
+  <mix name="mixc_56" type="color3">
+    <input name="fg" type="color3" nodename="cmul_55" />
+    <input name="bg" type="color3" value="0.62, 0.6, 0.56" />
+    <input name="mix" type="float" nodename="mul_48" />
+  </mix>
+  <geompropvalue name="basebrick_57" type="float">
+    <input name="geomprop" type="string" value="base_brick" />
+    <input name="default" type="float" value="0.0" />
+  </geompropvalue>
+  <geompropvalue name="basetop_58" type="float">
+    <input name="geomprop" type="string" value="base_top" />
+    <input name="default" type="float" value="0.0" />
+  </geompropvalue>
+  <ifgreater name="ifgt_59" type="float">
+    <input name="value1" type="float" nodename="basetop_58" />
+    <input name="value2" type="float" nodename="sep_1" output="outy" />
+    <input name="in1" type="float" value="1.0" />
+    <input name="in2" type="float" value="0.0" />
+  </ifgreater>
+  <multiply name="mul_60" type="float">
+    <input name="in1" type="float" nodename="basebrick_57" />
+    <input name="in2" type="float" nodename="ifgt_59" />
+  </multiply>
+  <mix name="mixc_61" type="color3">
+    <input name="fg" type="color3" nodename="mixc_56" />
+    <input name="bg" type="color3" nodename="mixc_28" />
+    <input name="mix" type="float" nodename="mul_60" />
+  </mix>
+  <multiply name="mul_62" type="float">
+    <input name="in1" type="float" nodename="clamp_12" />
+    <input name="in2" type="float" value="0.15" />
+  </multiply>
+  <add name="add_63" type="float">
+    <input name="in1" type="float" nodename="mul_62" />
+    <input name="in2" type="float" value="0.5" />
+  </add>
+  <mix name="mix_64" type="float">
+    <input name="fg" type="float" value="0.85" />
+    <input name="bg" type="float" nodename="add_63" />
+    <input name="mix" type="float" nodename="mul_60" />
+  </mix>
+  <standard_surface name="siding_shader_65" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="mixc_61" />
+    <input name="specular" type="float" value="0.35" />
+    <input name="specular_roughness" type="float" nodename="mix_64" />
+  </standard_surface>
+  <surfacematerial name="siding" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="siding_shader_65" />
+  </surfacematerial>
+
+  <!-- ===== trim, sash, door: painted wood ===== -->
+  <multiply name="cmul_66" type="color3">
+    <input name="in1" type="color3" nodename="paintcolour_13" />
+    <input name="in2" type="float" value="0.7" />
+  </multiply>
+  <multiply name="mul_67" type="float">
+    <input name="in1" type="float" nodename="clamp_12" />
+    <input name="in2" type="float" value="0.04" />
+  </multiply>
+  <add name="add_68" type="float">
+    <input name="in1" type="float" nodename="mul_67" />
+    <input name="in2" type="float" value="0.96" />
+  </add>
+  <multiply name="cmul_69" type="color3">
+    <input name="in1" type="color3" nodename="paintcolour_13" />
+    <input name="in2" type="float" nodename="add_68" />
+  </multiply>
+  <multiply name="mul_70" type="float">
+    <input name="in1" type="float" nodename="mul_25" />
+    <input name="in2" type="float" value="0.4" />
+  </multiply>
+  <mix name="mixc_71" type="color3">
+    <input name="fg" type="color3" nodename="cmul_66" />
+    <input name="bg" type="color3" nodename="cmul_69" />
+    <input name="mix" type="float" nodename="mul_70" />
+  </mix>
+  <multiply name="mul_72" type="float">
+    <input name="in1" type="float" nodename="clamp_12" />
+    <input name="in2" type="float" value="0.1" />
+  </multiply>
+  <add name="add_73" type="float">
+    <input name="in1" type="float" nodename="mul_72" />
+    <input name="in2" type="float" value="0.3" />
+  </add>
+  <standard_surface name="trim_shader_74" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="mixc_71" />
+    <input name="specular" type="float" value="0.5" />
+    <input name="specular_roughness" type="float" nodename="add_73" />
+  </standard_surface>
+  <surfacematerial name="trim" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="trim_shader_74" />
+  </surfacematerial>
+  <standard_surface name="sash_shader_75" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="paintcolour_13" />
+    <input name="specular" type="float" value="0.5" />
+    <input name="specular_roughness" type="float" value="0.25" />
+  </standard_surface>
+  <surfacematerial name="sash" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="sash_shader_75" />
+  </surfacematerial>
+  <standard_surface name="door_shader_76" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="paintcolour_13" />
+    <input name="specular" type="float" value="0.5" />
+    <input name="specular_roughness" type="float" value="0.3" />
+    <input name="coat" type="float" value="1.0" />
+    <input name="coat_roughness" type="float" value="0.08" />
+  </standard_surface>
+  <surfacematerial name="door" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="door_shader_76" />
+  </surfacematerial>
+
+  <!-- ===== glass: clear and thin, so the room / curtains behind it show through, with real reflections ===== -->
+  <standard_surface name="glass_shader_77" type="surfaceshader">
+    <input name="base" type="float" value="0.0" />
+    <input name="specular" type="float" value="1.0" />
+    <input name="specular_IOR" type="float" value="1.52" />
+    <input name="specular_roughness" type="float" value="0.0" />
+    <input name="transmission" type="float" value="1.0" />
+    <input name="transmission_color" type="color3" value="0.93, 0.96, 0.95" />
+    <input name="thin_walled" type="boolean" value="true" />
+  </standard_surface>
+  <surfacematerial name="glass" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="glass_shader_77" />
+  </surfacematerial>
+
+  <!-- ===== glass_dark: garage + door glass (nothing modelled behind it): dark and reflective ===== -->
+  <standard_surface name="glass_dark_shader_78" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.008, 0.008, 0.009" />
+    <input name="base" type="float" value="1.0" />
+    <input name="specular" type="float" value="1.0" />
+    <input name="specular_IOR" type="float" value="1.52" />
+    <input name="specular_roughness" type="float" value="0.0" />
+    <input name="coat" type="float" value="1.0" />
+    <input name="coat_IOR" type="float" value="1.5" />
+  </standard_surface>
+  <surfacematerial name="glass_dark" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="glass_dark_shader_78" />
+  </surfacematerial>
+
+  <!-- ===== curtains, blinds, rooms, plants (colours come from the window_dressing node) ===== -->
+  <standard_surface name="curtain_shader_79" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="paintcolour_13" />
+    <input name="specular" type="float" value="0.1" />
+    <input name="specular_roughness" type="float" value="0.8" />
+    <input name="sheen" type="float" value="0.6" />
+    <input name="sheen_color" type="color3" value="1.0, 1.0, 1.0" />
+    <input name="thin_walled" type="boolean" value="true" />
+  </standard_surface>
+  <surfacematerial name="curtain" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="curtain_shader_79" />
+  </surfacematerial>
+  <standard_surface name="curtain_sheer_shader_80" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="paintcolour_13" />
+    <input name="specular" type="float" value="0.05" />
+    <input name="specular_roughness" type="float" value="0.9" />
+    <input name="sheen" type="float" value="0.4" />
+    <input name="transmission" type="float" value="0.6" />
+    <input name="transmission_color" type="color3" nodename="paintcolour_13" />
+    <input name="thin_walled" type="boolean" value="true" />
+  </standard_surface>
+  <surfacematerial name="curtain_sheer" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="curtain_sheer_shader_80" />
+  </surfacematerial>
+  <geompropvalue name="roomlit_81" type="float">
+    <input name="geomprop" type="string" value="lit" />
+    <input name="default" type="float" value="1.0" />
+  </geompropvalue>
+  <geompropvalue name="glowt_82" type="float">
+    <input name="geomprop" type="string" value="glow_t" />
+    <input name="default" type="float" value="0.5" />
+  </geompropvalue>
+  <multiply name="mul_83" type="float">
+    <input name="in1" type="float" nodename="glowt_82" />
+    <input name="in2" type="float" nodename="glowt_82" />
+  </multiply>
+  <convert name="cdvec_84" type="vector3">
+    <input name="in" type="color3" nodename="paintcolour_13" />
+  </convert>
+  <dotproduct name="cdlum_85" type="float">
+    <input name="in1" type="vector3" nodename="cdvec_84" />
+    <input name="in2" type="vector3" value="0.3, 0.55, 0.15" />
+  </dotproduct>
+  <mix name="mixc_86" type="color3">
+    <input name="fg" type="color3" value="1.0, 0.72, 0.42" />
+    <input name="bg" type="color3" value="1.0, 0.5, 0.18" />
+    <input name="mix" type="float" nodename="mul_83" />
+  </mix>
+  <multiply name="mul_87" type="float">
+    <input name="in1" type="float" nodename="roomlit_81" />
+    <input name="in2" type="float" value="1.4" />
+  </multiply>
+  <multiply name="mul_88" type="float">
+    <input name="in1" type="float" nodename="cdlum_85" />
+    <input name="in2" type="float" value="14.0" />
+  </multiply>
+  <clamp name="clamp_89" type="float">
+    <input name="in" type="float" nodename="mul_88" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="1.0" />
+  </clamp>
+  <max name="glowfloor_90" type="float">
+    <input name="in1" type="float" nodename="clamp_89" />
+    <input name="in2" type="float" value="0.45" />
+  </max>
+  <multiply name="mul_91" type="float">
+    <input name="in1" type="float" nodename="mul_87" />
+    <input name="in2" type="float" nodename="glowfloor_90" />
+  </multiply>
+  <multiply name="cmul_92" type="color3">
+    <input name="in1" type="color3" nodename="mixc_86" />
+    <input name="in2" type="float" nodename="mul_91" />
+  </multiply>
+  <multiply name="cmul_93" type="color3">
+    <input name="in1" type="color3" nodename="paintcolour_13" />
+    <input name="in2" type="float" value="0.22" />
+  </multiply>
+  <standard_surface name="room_shader_94" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="cmul_93" />
+    <input name="specular" type="float" value="0.05" />
+    <input name="specular_roughness" type="float" value="1.0" />
+    <input name="emission" type="float" value="1.0" />
+    <input name="emission_color" type="color3" nodename="cmul_92" />
+  </standard_surface>
+  <surfacematerial name="room" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="room_shader_94" />
+  </surfacematerial>
+  <standard_surface name="plant_shader_95" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="paintcolour_13" />
+    <input name="specular" type="float" value="0.3" />
+    <input name="specular_roughness" type="float" value="0.5" />
+    <input name="subsurface" type="float" value="0.2" />
+    <input name="subsurface_color" type="color3" nodename="paintcolour_13" />
+    <input name="thin_walled" type="boolean" value="true" />
+  </standard_surface>
+  <surfacematerial name="plant" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="plant_shader_95" />
+  </surfacematerial>
+
+  <!-- ===== garage door: clean painted metal, only a faint darkening at the street ===== -->
+  <multiply name="cmul_96" type="color3">
+    <input name="in1" type="color3" nodename="paintcolour_13" />
+    <input name="in2" type="float" value="0.8" />
+  </multiply>
+  <smoothstep name="smooth_97" type="float">
+    <input name="in" type="float" nodename="sep_1" output="outy" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="0.5" />
+  </smoothstep>
+  <subtract name="sub_98" type="float">
+    <input name="in1" type="float" value="1.0" />
+    <input name="in2" type="float" nodename="smooth_97" />
+  </subtract>
+  <multiply name="mul_99" type="float">
+    <input name="in1" type="float" nodename="sub_98" />
+    <input name="in2" type="float" value="0.3" />
+  </multiply>
+  <mix name="mixc_100" type="color3">
+    <input name="fg" type="color3" nodename="cmul_96" />
+    <input name="bg" type="color3" nodename="paintcolour_13" />
+    <input name="mix" type="float" nodename="mul_99" />
+  </mix>
+  <standard_surface name="garage_shader_101" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="mixc_100" />
+    <input name="specular" type="float" value="0.6" />
+    <input name="specular_roughness" type="float" value="0.35" />
+  </standard_surface>
+  <surfacematerial name="garage" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="garage_shader_101" />
+  </surfacematerial>
+
+  <!-- ===== iron: dark painted metal with rust spots ===== -->
+  <multiply name="mul_102" type="float">
+    <input name="in1" type="float" nodename="clamp_8" />
+    <input name="in2" type="float" value="0.3" />
+  </multiply>
+  <add name="add_103" type="float">
+    <input name="in1" type="float" nodename="mul_102" />
+    <input name="in2" type="float" value="0.85" />
+  </add>
+  <multiply name="cmul_104" type="color3">
+    <input name="in1" type="color3" value="0.42, 0.28, 0.17" />
+    <input name="in2" type="float" nodename="add_103" />
+  </multiply>
+  <smoothstep name="smooth_105" type="float">
+    <input name="in" type="float" nodename="clamp_12" />
+    <input name="low" type="float" value="0.62" />
+    <input name="high" type="float" value="0.8" />
+  </smoothstep>
+  <multiply name="mul_106" type="float">
+    <input name="in1" type="float" nodename="smooth_105" />
+    <input name="in2" type="float" value="0.6" />
+  </multiply>
+  <mix name="mixc_107" type="color3">
+    <input name="fg" type="color3" nodename="cmul_104" />
+    <input name="bg" type="color3" value="0.035, 0.035, 0.04" />
+    <input name="mix" type="float" nodename="mul_106" />
+  </mix>
+  <mix name="mix_108" type="float">
+    <input name="fg" type="float" value="0.0" />
+    <input name="bg" type="float" value="0.6" />
+    <input name="mix" type="float" nodename="mul_106" />
+  </mix>
+  <mix name="mix_109" type="float">
+    <input name="fg" type="float" value="0.9" />
+    <input name="bg" type="float" value="0.4" />
+    <input name="mix" type="float" nodename="mul_106" />
+  </mix>
+  <standard_surface name="iron_shader_110" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="mixc_107" />
+    <input name="metalness" type="float" nodename="mix_108" />
+    <input name="specular_roughness" type="float" nodename="mix_109" />
+  </standard_surface>
+  <surfacematerial name="iron" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="iron_shader_110" />
+  </surfacematerial>
+
+  <!-- ===== granite steps: speckled grey ===== -->
+  <cellnoise3d name="speck_111" type="float">
+    <input name="position" type="vector3" nodename="Pfine_4" />
+  </cellnoise3d>
+  <mix name="mixc_112" type="color3">
+    <input name="fg" type="color3" value="0.72, 0.71, 0.68" />
+    <input name="bg" type="color3" value="0.44, 0.43, 0.42" />
+    <input name="mix" type="float" nodename="speck_111" />
+  </mix>
+  <ifgreater name="ifgt_113" type="float">
+    <input name="value1" type="float" nodename="speck_111" />
+    <input name="value2" type="float" value="0.93" />
+    <input name="in1" type="float" value="1.0" />
+    <input name="in2" type="float" value="0.0" />
+  </ifgreater>
+  <mix name="mixc_114" type="color3">
+    <input name="fg" type="color3" value="0.12, 0.12, 0.12" />
+    <input name="bg" type="color3" nodename="mixc_112" />
+    <input name="mix" type="float" nodename="ifgt_113" />
+  </mix>
+  <multiply name="mul_115" type="float">
+    <input name="in1" type="float" nodename="clamp_8" />
+    <input name="in2" type="float" value="0.2" />
+  </multiply>
+  <add name="add_116" type="float">
+    <input name="in1" type="float" nodename="mul_115" />
+    <input name="in2" type="float" value="0.9" />
+  </add>
+  <multiply name="cmul_117" type="color3">
+    <input name="in1" type="color3" nodename="mixc_114" />
+    <input name="in2" type="float" nodename="add_116" />
+  </multiply>
+  <standard_surface name="granite_shader_118" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="cmul_117" />
+    <input name="specular" type="float" value="0.5" />
+    <input name="specular_roughness" type="float" value="0.45" />
+  </standard_surface>
+  <surfacematerial name="granite" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="granite_shader_118" />
+  </surfacematerial>
+
+  <!-- ===== marble steps: white with grey veins (Italianate entries) ===== -->
+  <multiply name="mul_119" type="float">
+    <input name="in1" type="float" nodename="sep_1" output="outy" />
+    <input name="in2" type="float" value="0.5" />
+  </multiply>
+  <add name="add_120" type="float">
+    <input name="in1" type="float" nodename="sep_1" output="outx" />
+    <input name="in2" type="float" nodename="mul_119" />
+  </add>
+  <add name="add_121" type="float">
+    <input name="in1" type="float" nodename="add_120" />
+    <input name="in2" type="float" nodename="sep_1" output="outz" />
+  </add>
+  <multiply name="mul_122" type="float">
+    <input name="in1" type="float" nodename="add_121" />
+    <input name="in2" type="float" value="4.0" />
+  </multiply>
+  <multiply name="Pvein_123" type="vector3">
+    <input name="in1" type="vector3" nodename="P_0" />
+    <input name="in2" type="float" value="1.5" />
+  </multiply>
+  <fractal3d name="veinwarp_124" type="float">
+    <input name="position" type="vector3" nodename="Pvein_123" />
+    <input name="octaves" type="integer" value="5" />
+  </fractal3d>
+  <multiply name="mul_125" type="float">
+    <input name="in1" type="float" nodename="veinwarp_124" />
+    <input name="in2" type="float" value="6.0" />
+  </multiply>
+  <add name="add_126" type="float">
+    <input name="in1" type="float" nodename="mul_122" />
+    <input name="in2" type="float" nodename="mul_125" />
+  </add>
+  <sin name="sin_127" type="float">
+    <input name="in" type="float" nodename="add_126" />
+  </sin>
+  <absval name="abs_128" type="float">
+    <input name="in" type="float" nodename="sin_127" />
+  </absval>
+  <smoothstep name="smooth_129" type="float">
+    <input name="in" type="float" nodename="abs_128" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="0.15" />
+  </smoothstep>
+  <subtract name="sub_130" type="float">
+    <input name="in1" type="float" value="1.0" />
+    <input name="in2" type="float" nodename="smooth_129" />
+  </subtract>
+  <multiply name="mul_131" type="float">
+    <input name="in1" type="float" nodename="sub_130" />
+    <input name="in2" type="float" value="0.8" />
+  </multiply>
+  <mix name="mixc_132" type="color3">
+    <input name="fg" type="color3" value="0.45, 0.45, 0.47" />
+    <input name="bg" type="color3" value="0.93, 0.92, 0.89" />
+    <input name="mix" type="float" nodename="mul_131" />
+  </mix>
+  <standard_surface name="marble_shader_133" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="mixc_132" />
+    <input name="specular" type="float" value="0.6" />
+    <input name="specular_roughness" type="float" value="0.15" />
+  </standard_surface>
+  <surfacematerial name="marble" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="marble_shader_133" />
+  </surfacematerial>
+
+  <!-- ===== shingles: fish-scale shingles in the gable (Queen Anne) ===== -->
+  <add name="add_134" type="float">
+    <input name="in1" type="float" nodename="sep_1" output="outx" />
+    <input name="in2" type="float" nodename="sep_1" output="outz" />
+  </add>
+  <divide name="div_135" type="float">
+    <input name="in1" type="float" nodename="add_134" />
+    <input name="in2" type="float" value="0.16" />
+  </divide>
+  <divide name="div_136" type="float">
+    <input name="in1" type="float" nodename="sep_1" output="outy" />
+    <input name="in2" type="float" value="0.12" />
+  </divide>
+  <floor name="floor_137" type="float">
+    <input name="in" type="float" nodename="div_136" />
+  </floor>
+  <modulo name="mod_138" type="float">
+    <input name="in1" type="float" nodename="floor_137" />
+    <input name="in2" type="float" value="2.0" />
+  </modulo>
+  <multiply name="mul_139" type="float">
+    <input name="in1" type="float" nodename="mod_138" />
+    <input name="in2" type="float" value="0.5" />
+  </multiply>
+  <add name="add_140" type="float">
+    <input name="in1" type="float" nodename="div_135" />
+    <input name="in2" type="float" nodename="mul_139" />
+  </add>
+  <floor name="floor_141" type="float">
+    <input name="in" type="float" nodename="add_140" />
+  </floor>
+  <subtract name="sub_142" type="float">
+    <input name="in1" type="float" nodename="add_140" />
+    <input name="in2" type="float" nodename="floor_141" />
+  </subtract>
+  <subtract name="sub_143" type="float">
+    <input name="in1" type="float" nodename="sub_142" />
+    <input name="in2" type="float" value="0.5" />
+  </subtract>
+  <divide name="div_144" type="float">
+    <input name="in1" type="float" nodename="sep_1" output="outy" />
+    <input name="in2" type="float" value="0.12" />
+  </divide>
+  <subtract name="sub_145" type="float">
+    <input name="in1" type="float" nodename="div_144" />
+    <input name="in2" type="float" nodename="floor_137" />
+  </subtract>
+  <subtract name="sub_146" type="float">
+    <input name="in1" type="float" nodename="sub_145" />
+    <input name="in2" type="float" value="0.5" />
+  </subtract>
+  <multiply name="mul_147" type="float">
+    <input name="in1" type="float" nodename="sub_143" />
+    <input name="in2" type="float" nodename="sub_143" />
+  </multiply>
+  <multiply name="mul_148" type="float">
+    <input name="in1" type="float" nodename="sub_146" />
+    <input name="in2" type="float" nodename="sub_146" />
+  </multiply>
+  <add name="add_149" type="float">
+    <input name="in1" type="float" nodename="mul_147" />
+    <input name="in2" type="float" nodename="mul_148" />
+  </add>
+  <smoothstep name="smooth_150" type="float">
+    <input name="in" type="float" nodename="add_149" />
+    <input name="low" type="float" value="0.16" />
+    <input name="high" type="float" value="0.25" />
+  </smoothstep>
+  <ifgreater name="ifgt_151" type="float">
+    <input name="value1" type="float" value="0.5" />
+    <input name="value2" type="float" nodename="sub_145" />
+    <input name="in1" type="float" value="1.0" />
+    <input name="in2" type="float" value="0.0" />
+  </ifgreater>
+  <multiply name="mul_152" type="float">
+    <input name="in1" type="float" nodename="smooth_150" />
+    <input name="in2" type="float" nodename="ifgt_151" />
+  </multiply>
+  <floor name="floor_153" type="float">
+    <input name="in" type="float" nodename="add_140" />
+  </floor>
+  <combine3 name="shingleid_154" type="vector3">
+    <input name="in1" type="float" nodename="floor_153" />
+    <input name="in2" type="float" nodename="floor_137" />
+    <input name="in3" type="float" value="3.0" />
+  </combine3>
+  <cellnoise3d name="shinglecell_155" type="float">
+    <input name="position" type="vector3" nodename="shingleid_154" />
+  </cellnoise3d>
+  <multiply name="mul_156" type="float">
+    <input name="in1" type="float" nodename="mul_152" />
+    <input name="in2" type="float" value="0.5" />
+  </multiply>
+  <subtract name="sub_157" type="float">
+    <input name="in1" type="float" value="1.0" />
+    <input name="in2" type="float" nodename="mul_156" />
+  </subtract>
+  <multiply name="mul_158" type="float">
+    <input name="in1" type="float" nodename="shinglecell_155" />
+    <input name="in2" type="float" value="0.12" />
+  </multiply>
+  <add name="add_159" type="float">
+    <input name="in1" type="float" nodename="mul_158" />
+    <input name="in2" type="float" value="0.9" />
+  </add>
+  <multiply name="mul_160" type="float">
+    <input name="in1" type="float" nodename="sub_157" />
+    <input name="in2" type="float" nodename="add_159" />
+  </multiply>
+  <multiply name="cmul_161" type="color3">
+    <input name="in1" type="color3" nodename="paintcolour_13" />
+    <input name="in2" type="float" nodename="mul_160" />
+  </multiply>
+  <standard_surface name="shingle_shader_162" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="cmul_161" />
+    <input name="specular" type="float" value="0.35" />
+    <input name="specular_roughness" type="float" value="0.6" />
+  </standard_surface>
+  <surfacematerial name="shingle" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="shingle_shader_162" />
+  </surfacematerial>
+
+  <!-- ===== roof: weathered tar ===== -->
+  <normal name="Nworld_163" type="vector3">
+    <input name="space" type="string" value="world" />
+  </normal>
+  <separate3 name="sepN_164" type="multioutput">
+    <input name="in" type="vector3" nodename="Nworld_163" />
+  </separate3>
+  <absval name="absny_165" type="float">
+    <input name="in" type="float" nodename="sepN_164" output="outy" />
+  </absval>
+  <smoothstep name="smooth_166" type="float">
+    <input name="in" type="float" nodename="absny_165" />
+    <input name="low" type="float" value="0.9" />
+    <input name="high" type="float" value="0.98" />
+  </smoothstep>
+  <subtract name="sub_167" type="float">
+    <input name="in1" type="float" value="1.0" />
+    <input name="in2" type="float" nodename="smooth_166" />
+  </subtract>
+  <divide name="div_168" type="float">
+    <input name="in1" type="float" nodename="sep_1" output="outy" />
+    <input name="in2" type="float" value="0.18" />
+  </divide>
+  <floor name="floor_169" type="float">
+    <input name="in" type="float" nodename="div_168" />
+  </floor>
+  <divide name="div_170" type="float">
+    <input name="in1" type="float" nodename="sep_1" output="outy" />
+    <input name="in2" type="float" value="0.18" />
+  </divide>
+  <subtract name="sub_171" type="float">
+    <input name="in1" type="float" nodename="div_170" />
+    <input name="in2" type="float" nodename="floor_169" />
+  </subtract>
+  <smoothstep name="smooth_172" type="float">
+    <input name="in" type="float" nodename="sub_171" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="0.1" />
+  </smoothstep>
+  <add name="add_173" type="float">
+    <input name="in1" type="float" nodename="sep_1" output="outx" />
+    <input name="in2" type="float" nodename="sep_1" output="outz" />
+  </add>
+  <divide name="div_174" type="float">
+    <input name="in1" type="float" nodename="add_173" />
+    <input name="in2" type="float" value="0.32" />
+  </divide>
+  <modulo name="mod_175" type="float">
+    <input name="in1" type="float" nodename="floor_169" />
+    <input name="in2" type="float" value="2.0" />
+  </modulo>
+  <multiply name="mul_176" type="float">
+    <input name="in1" type="float" nodename="mod_175" />
+    <input name="in2" type="float" value="0.5" />
+  </multiply>
+  <add name="add_177" type="float">
+    <input name="in1" type="float" nodename="div_174" />
+    <input name="in2" type="float" nodename="mul_176" />
+  </add>
+  <floor name="floor_178" type="float">
+    <input name="in" type="float" nodename="add_177" />
+  </floor>
+  <subtract name="sub_179" type="float">
+    <input name="in1" type="float" nodename="add_177" />
+    <input name="in2" type="float" nodename="floor_178" />
+  </subtract>
+  <smoothstep name="smooth_180" type="float">
+    <input name="in" type="float" nodename="sub_179" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="0.05" />
+  </smoothstep>
+  <smoothstep name="smooth_181" type="float">
+    <input name="in" type="float" nodename="sub_179" />
+    <input name="low" type="float" value="0.95" />
+    <input name="high" type="float" value="1.0" />
+  </smoothstep>
+  <subtract name="sub_182" type="float">
+    <input name="in1" type="float" value="1.0" />
+    <input name="in2" type="float" nodename="smooth_181" />
+  </subtract>
+  <multiply name="mul_183" type="float">
+    <input name="in1" type="float" nodename="smooth_180" />
+    <input name="in2" type="float" nodename="sub_182" />
+  </multiply>
+  <floor name="floor_184" type="float">
+    <input name="in" type="float" nodename="add_177" />
+  </floor>
+  <combine3 name="roofid_185" type="vector3">
+    <input name="in1" type="float" nodename="floor_184" />
+    <input name="in2" type="float" nodename="floor_169" />
+    <input name="in3" type="float" value="7.0" />
+  </combine3>
+  <cellnoise3d name="roofcell_186" type="float">
+    <input name="position" type="vector3" nodename="roofid_185" />
+  </cellnoise3d>
+  <mix name="mix_187" type="float">
+    <input name="fg" type="float" value="1.0" />
+    <input name="bg" type="float" value="0.6" />
+    <input name="mix" type="float" nodename="smooth_172" />
+  </mix>
+  <mix name="mix_188" type="float">
+    <input name="fg" type="float" value="1.0" />
+    <input name="bg" type="float" value="0.75" />
+    <input name="mix" type="float" nodename="mul_183" />
+  </mix>
+  <multiply name="mul_189" type="float">
+    <input name="in1" type="float" nodename="mix_187" />
+    <input name="in2" type="float" nodename="mix_188" />
+  </multiply>
+  <multiply name="mul_190" type="float">
+    <input name="in1" type="float" nodename="roofcell_186" />
+    <input name="in2" type="float" value="0.25" />
+  </multiply>
+  <add name="add_191" type="float">
+    <input name="in1" type="float" nodename="mul_190" />
+    <input name="in2" type="float" value="0.85" />
+  </add>
+  <multiply name="mul_192" type="float">
+    <input name="in1" type="float" nodename="mul_189" />
+    <input name="in2" type="float" nodename="add_191" />
+  </multiply>
+  <mix name="mix_193" type="float">
+    <input name="fg" type="float" nodename="mul_192" />
+    <input name="bg" type="float" value="1.0" />
+    <input name="mix" type="float" nodename="sub_167" />
+  </mix>
+  <multiply name="cmul_194" type="color3">
+    <input name="in1" type="color3" nodename="paintcolour_13" />
+    <input name="in2" type="float" nodename="mix_193" />
+  </multiply>
+  <multiply name="mul_195" type="float">
+    <input name="in1" type="float" nodename="clamp_8" />
+    <input name="in2" type="float" value="0.3" />
+  </multiply>
+  <add name="add_196" type="float">
+    <input name="in1" type="float" nodename="mul_195" />
+    <input name="in2" type="float" value="0.85" />
+  </add>
+  <multiply name="cmul_197" type="color3">
+    <input name="in1" type="color3" nodename="cmul_194" />
+    <input name="in2" type="float" nodename="add_196" />
+  </multiply>
+  <standard_surface name="roof_shader_198" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="cmul_197" />
+    <input name="specular" type="float" value="0.25" />
+    <input name="specular_roughness" type="float" value="0.85" />
+  </standard_surface>
+  <surfacematerial name="roof" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="roof_shader_198" />
+  </surfacematerial>
+
+  <!-- ===== sidewalk: concrete slabs with joints and stains ===== -->
+  <divide name="div_199" type="float">
+    <input name="in1" type="float" nodename="sep_1" output="outx" />
+    <input name="in2" type="float" value="1.5" />
+  </divide>
+  <floor name="floor_200" type="float">
+    <input name="in" type="float" nodename="div_199" />
+  </floor>
+  <subtract name="sub_201" type="float">
+    <input name="in1" type="float" nodename="div_199" />
+    <input name="in2" type="float" nodename="floor_200" />
+  </subtract>
+  <divide name="div_202" type="float">
+    <input name="in1" type="float" nodename="sep_1" output="outz" />
+    <input name="in2" type="float" value="1.5" />
+  </divide>
+  <floor name="floor_203" type="float">
+    <input name="in" type="float" nodename="div_202" />
+  </floor>
+  <subtract name="sub_204" type="float">
+    <input name="in1" type="float" nodename="div_202" />
+    <input name="in2" type="float" nodename="floor_203" />
+  </subtract>
+  <smoothstep name="smooth_205" type="float">
+    <input name="in" type="float" nodename="sub_201" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="0.008" />
+  </smoothstep>
+  <smoothstep name="smooth_206" type="float">
+    <input name="in" type="float" nodename="sub_201" />
+    <input name="low" type="float" value="0.992" />
+    <input name="high" type="float" value="1.0" />
+  </smoothstep>
+  <subtract name="sub_207" type="float">
+    <input name="in1" type="float" value="1.0" />
+    <input name="in2" type="float" nodename="smooth_206" />
+  </subtract>
+  <multiply name="mul_208" type="float">
+    <input name="in1" type="float" nodename="smooth_205" />
+    <input name="in2" type="float" nodename="sub_207" />
+  </multiply>
+  <smoothstep name="smooth_209" type="float">
+    <input name="in" type="float" nodename="sub_204" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="0.008" />
+  </smoothstep>
+  <smoothstep name="smooth_210" type="float">
+    <input name="in" type="float" nodename="sub_204" />
+    <input name="low" type="float" value="0.992" />
+    <input name="high" type="float" value="1.0" />
+  </smoothstep>
+  <subtract name="sub_211" type="float">
+    <input name="in1" type="float" value="1.0" />
+    <input name="in2" type="float" nodename="smooth_210" />
+  </subtract>
+  <multiply name="mul_212" type="float">
+    <input name="in1" type="float" nodename="smooth_209" />
+    <input name="in2" type="float" nodename="sub_211" />
+  </multiply>
+  <multiply name="mul_213" type="float">
+    <input name="in1" type="float" nodename="mul_208" />
+    <input name="in2" type="float" nodename="mul_212" />
+  </multiply>
+  <mix name="mix_214" type="float">
+    <input name="fg" type="float" value="1.0" />
+    <input name="bg" type="float" value="0.55" />
+    <input name="mix" type="float" nodename="mul_213" />
+  </mix>
+  <multiply name="mul_215" type="float">
+    <input name="in1" type="float" nodename="clamp_8" />
+    <input name="in2" type="float" value="0.3" />
+  </multiply>
+  <add name="add_216" type="float">
+    <input name="in1" type="float" nodename="mul_215" />
+    <input name="in2" type="float" value="0.85" />
+  </add>
+  <multiply name="mul_217" type="float">
+    <input name="in1" type="float" nodename="mix_214" />
+    <input name="in2" type="float" nodename="add_216" />
+  </multiply>
+  <multiply name="cmul_218" type="color3">
+    <input name="in1" type="color3" value="0.56, 0.55, 0.53" />
+    <input name="in2" type="float" nodename="mul_217" />
+  </multiply>
+  <standard_surface name="concrete_shader_219" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="cmul_218" />
+    <input name="specular" type="float" value="0.3" />
+    <input name="specular_roughness" type="float" value="0.8" />
+  </standard_surface>
+  <surfacematerial name="concrete" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="concrete_shader_219" />
+  </surfacematerial>
+
+  <!-- ===== asphalt: aggregate speckle over the patch colour, darker oily centre of each lane ===== -->
+  <cellnoise3d name="aggregate_220" type="float">
+    <input name="position" type="vector3" nodename="Pfine_4" />
+  </cellnoise3d>
+  <multiply name="mul_221" type="float">
+    <input name="in1" type="float" nodename="aggregate_220" />
+    <input name="in2" type="float" value="0.35" />
+  </multiply>
+  <add name="add_222" type="float">
+    <input name="in1" type="float" nodename="mul_221" />
+    <input name="in2" type="float" value="0.8" />
+  </add>
+  <multiply name="mul_223" type="float">
+    <input name="in1" type="float" nodename="clamp_8" />
+    <input name="in2" type="float" value="0.3" />
+  </multiply>
+  <add name="add_224" type="float">
+    <input name="in1" type="float" nodename="mul_223" />
+    <input name="in2" type="float" value="0.85" />
+  </add>
+  <multiply name="mul_225" type="float">
+    <input name="in1" type="float" nodename="add_222" />
+    <input name="in2" type="float" nodename="add_224" />
+  </multiply>
+  <multiply name="Pcrack_226" type="vector3">
+    <input name="in1" type="vector3" nodename="P_0" />
+    <input name="in2" type="float" value="0.9" />
+  </multiply>
+  <fractal3d name="crackn_227" type="float">
+    <input name="position" type="vector3" nodename="Pcrack_226" />
+    <input name="octaves" type="integer" value="3" />
+    <input name="amplitude" type="float" value="1.0" />
+  </fractal3d>
+  <multiply name="mul_228" type="float">
+    <input name="in1" type="float" nodename="crackn_227" />
+    <input name="in2" type="float" nodename="crackn_227" />
+  </multiply>
+  <smoothstep name="smooth_229" type="float">
+    <input name="in" type="float" nodename="mul_228" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="0.00035" />
+  </smoothstep>
+  <subtract name="sub_230" type="float">
+    <input name="in1" type="float" value="1.0" />
+    <input name="in2" type="float" nodename="smooth_229" />
+  </subtract>
+  <multiply name="Pworn_231" type="vector3">
+    <input name="in1" type="vector3" nodename="P_0" />
+    <input name="in2" type="float" value="0.07" />
+  </multiply>
+  <fractal3d name="wornn_232" type="float">
+    <input name="position" type="vector3" nodename="Pworn_231" />
+    <input name="octaves" type="integer" value="2" />
+    <input name="amplitude" type="float" value="1.0" />
+  </fractal3d>
+  <multiply name="mul_233" type="float">
+    <input name="in1" type="float" nodename="wornn_232" />
+    <input name="in2" type="float" value="0.5" />
+  </multiply>
+  <add name="add_234" type="float">
+    <input name="in1" type="float" nodename="mul_233" />
+    <input name="in2" type="float" value="0.5" />
+  </add>
+  <clamp name="clamp_235" type="float">
+    <input name="in" type="float" nodename="add_234" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="1.0" />
+  </clamp>
+  <smoothstep name="smooth_236" type="float">
+    <input name="in" type="float" nodename="clamp_235" />
+    <input name="low" type="float" value="0.45" />
+    <input name="high" type="float" value="0.62" />
+  </smoothstep>
+  <multiply name="mul_237" type="float">
+    <input name="in1" type="float" nodename="sub_230" />
+    <input name="in2" type="float" nodename="smooth_236" />
+  </multiply>
+  <multiply name="Ppatch_238" type="vector3">
+    <input name="in1" type="vector3" nodename="P_0" />
+    <input name="in2" type="vector3" value="0.11, 0.11, 0.05" />
+  </multiply>
+  <fractal3d name="patchn_239" type="float">
+    <input name="position" type="vector3" nodename="Ppatch_238" />
+    <input name="octaves" type="integer" value="2" />
+    <input name="amplitude" type="float" value="1.0" />
+  </fractal3d>
+  <multiply name="mul_240" type="float">
+    <input name="in1" type="float" nodename="patchn_239" />
+    <input name="in2" type="float" value="0.5" />
+  </multiply>
+  <add name="add_241" type="float">
+    <input name="in1" type="float" nodename="mul_240" />
+    <input name="in2" type="float" value="0.5" />
+  </add>
+  <clamp name="clamp_242" type="float">
+    <input name="in" type="float" nodename="add_241" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="1.0" />
+  </clamp>
+  <smoothstep name="smooth_243" type="float">
+    <input name="in" type="float" nodename="clamp_242" />
+    <input name="low" type="float" value="0.66" />
+    <input name="high" type="float" value="0.7" />
+  </smoothstep>
+  <multiply name="mul_244" type="float">
+    <input name="in1" type="float" nodename="mul_225" />
+    <input name="in2" type="float" value="0.68" />
+  </multiply>
+  <multiply name="cmul_245" type="color3">
+    <input name="in1" type="color3" nodename="paintcolour_13" />
+    <input name="in2" type="float" nodename="mul_244" />
+  </multiply>
+  <multiply name="cmul_246" type="color3">
+    <input name="in1" type="color3" nodename="paintcolour_13" />
+    <input name="in2" type="float" nodename="mul_225" />
+  </multiply>
+  <mix name="mixc_247" type="color3">
+    <input name="fg" type="color3" nodename="cmul_245" />
+    <input name="bg" type="color3" nodename="cmul_246" />
+    <input name="mix" type="float" nodename="smooth_243" />
+  </mix>
+  <mix name="mixc_248" type="color3">
+    <input name="fg" type="color3" value="0.025, 0.025, 0.027" />
+    <input name="bg" type="color3" nodename="mixc_247" />
+    <input name="mix" type="float" nodename="mul_237" />
+  </mix>
+  <multiply name="mul_249" type="float">
+    <input name="in1" type="float" nodename="clamp_12" />
+    <input name="in2" type="float" value="0.15" />
+  </multiply>
+  <add name="add_250" type="float">
+    <input name="in1" type="float" nodename="mul_249" />
+    <input name="in2" type="float" value="0.75" />
+  </add>
+  <mix name="mix_251" type="float">
+    <input name="fg" type="float" value="0.45" />
+    <input name="bg" type="float" nodename="add_250" />
+    <input name="mix" type="float" nodename="mul_237" />
+  </mix>
+  <standard_surface name="asphalt_shader_252" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="mixc_248" />
+    <input name="specular" type="float" value="0.25" />
+    <input name="specular_roughness" type="float" nodename="mix_251" />
+  </standard_surface>
+  <surfacematerial name="asphalt" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="asphalt_shader_252" />
+  </surfacematerial>
+
+  <!-- ===== sidewalk: concrete slabs, each slab tinted by Cd, stains from noise ===== -->
+  <multiply name="Pstain_253" type="vector3">
+    <input name="in1" type="vector3" nodename="P_0" />
+    <input name="in2" type="float" value="0.45" />
+  </multiply>
+  <fractal3d name="stainn_254" type="float">
+    <input name="position" type="vector3" nodename="Pstain_253" />
+    <input name="octaves" type="integer" value="4" />
+    <input name="amplitude" type="float" value="1.0" />
+  </fractal3d>
+  <multiply name="mul_255" type="float">
+    <input name="in1" type="float" nodename="stainn_254" />
+    <input name="in2" type="float" value="0.5" />
+  </multiply>
+  <add name="add_256" type="float">
+    <input name="in1" type="float" nodename="mul_255" />
+    <input name="in2" type="float" value="0.5" />
+  </add>
+  <clamp name="clamp_257" type="float">
+    <input name="in" type="float" nodename="add_256" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="1.0" />
+  </clamp>
+  <smoothstep name="smooth_258" type="float">
+    <input name="in" type="float" nodename="clamp_257" />
+    <input name="low" type="float" value="0.58" />
+    <input name="high" type="float" value="0.78" />
+  </smoothstep>
+  <multiply name="Pgum_259" type="vector3">
+    <input name="in1" type="vector3" nodename="P_0" />
+    <input name="in2" type="float" value="38.0" />
+  </multiply>
+  <cellnoise3d name="gumcell_260" type="float">
+    <input name="position" type="vector3" nodename="Pgum_259" />
+  </cellnoise3d>
+  <smoothstep name="smooth_261" type="float">
+    <input name="in" type="float" nodename="gumcell_260" />
+    <input name="low" type="float" value="0.9965" />
+    <input name="high" type="float" value="0.998" />
+  </smoothstep>
+  <multiply name="mul_262" type="float">
+    <input name="in1" type="float" nodename="clamp_8" />
+    <input name="in2" type="float" value="0.3" />
+  </multiply>
+  <add name="add_263" type="float">
+    <input name="in1" type="float" nodename="mul_262" />
+    <input name="in2" type="float" value="0.82" />
+  </add>
+  <multiply name="mul_264" type="float">
+    <input name="in1" type="float" nodename="aggregate_220" />
+    <input name="in2" type="float" value="0.08" />
+  </multiply>
+  <add name="add_265" type="float">
+    <input name="in1" type="float" nodename="mul_264" />
+    <input name="in2" type="float" value="0.96" />
+  </add>
+  <multiply name="mul_266" type="float">
+    <input name="in1" type="float" nodename="add_263" />
+    <input name="in2" type="float" nodename="add_265" />
+  </multiply>
+  <multiply name="cmul_267" type="color3">
+    <input name="in1" type="color3" nodename="paintcolour_13" />
+    <input name="in2" type="float" nodename="mul_266" />
+  </multiply>
+  <multiply name="stainc_268" type="color3">
+    <input name="in1" type="color3" nodename="cmul_267" />
+    <input name="in2" type="color3" value="0.74, 0.72, 0.68" />
+  </multiply>
+  <multiply name="mul_269" type="float">
+    <input name="in1" type="float" nodename="smooth_258" />
+    <input name="in2" type="float" value="0.8" />
+  </multiply>
+  <mix name="mixc_270" type="color3">
+    <input name="fg" type="color3" nodename="stainc_268" />
+    <input name="bg" type="color3" nodename="cmul_267" />
+    <input name="mix" type="float" nodename="mul_269" />
+  </mix>
+  <multiply name="mul_271" type="float">
+    <input name="in1" type="float" nodename="smooth_261" />
+    <input name="in2" type="float" value="0.85" />
+  </multiply>
+  <mix name="mixc_272" type="color3">
+    <input name="fg" type="color3" value="0.1, 0.1, 0.1" />
+    <input name="bg" type="color3" nodename="mixc_270" />
+    <input name="mix" type="float" nodename="mul_271" />
+  </mix>
+  <mix name="mix_273" type="float">
+    <input name="fg" type="float" value="0.72" />
+    <input name="bg" type="float" value="0.86" />
+    <input name="mix" type="float" nodename="smooth_258" />
+  </mix>
+  <standard_surface name="sidewalk_shader_274" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="mixc_272" />
+    <input name="specular" type="float" value="0.3" />
+    <input name="specular_roughness" type="float" nodename="mix_273" />
+  </standard_surface>
+  <surfacematerial name="sidewalk" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="sidewalk_shader_274" />
+  </surfacematerial>
+
+  <!-- ===== soil / bark / leaves / painted metal / road paint ===== -->
+  <multiply name="mul_275" type="float">
+    <input name="in1" type="float" nodename="clamp_12" />
+    <input name="in2" type="float" value="0.4" />
+  </multiply>
+  <add name="add_276" type="float">
+    <input name="in1" type="float" nodename="mul_275" />
+    <input name="in2" type="float" value="0.75" />
+  </add>
+  <multiply name="cmul_277" type="color3">
+    <input name="in1" type="color3" nodename="paintcolour_13" />
+    <input name="in2" type="float" nodename="add_276" />
+  </multiply>
+  <standard_surface name="soil_shader_278" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="cmul_277" />
+    <input name="specular" type="float" value="0.1" />
+    <input name="specular_roughness" type="float" value="1.0" />
+  </standard_surface>
+  <surfacematerial name="soil" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="soil_shader_278" />
+  </surfacematerial>
+  <multiply name="Pbark_279" type="vector3">
+    <input name="in1" type="vector3" nodename="P_0" />
+    <input name="in2" type="vector3" value="14.0, 1.5, 14.0" />
+  </multiply>
+  <fractal3d name="barkn_280" type="float">
+    <input name="position" type="vector3" nodename="Pbark_279" />
+    <input name="octaves" type="integer" value="3" />
+    <input name="amplitude" type="float" value="1.0" />
+  </fractal3d>
+  <multiply name="mul_281" type="float">
+    <input name="in1" type="float" nodename="barkn_280" />
+    <input name="in2" type="float" value="0.5" />
+  </multiply>
+  <add name="add_282" type="float">
+    <input name="in1" type="float" nodename="mul_281" />
+    <input name="in2" type="float" value="0.5" />
+  </add>
+  <clamp name="clamp_283" type="float">
+    <input name="in" type="float" nodename="add_282" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="1.0" />
+  </clamp>
+  <multiply name="mul_284" type="float">
+    <input name="in1" type="float" nodename="clamp_283" />
+    <input name="in2" type="float" value="0.5" />
+  </multiply>
+  <add name="add_285" type="float">
+    <input name="in1" type="float" nodename="mul_284" />
+    <input name="in2" type="float" value="0.6" />
+  </add>
+  <multiply name="cmul_286" type="color3">
+    <input name="in1" type="color3" nodename="paintcolour_13" />
+    <input name="in2" type="float" nodename="add_285" />
+  </multiply>
+  <standard_surface name="bark_shader_287" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="cmul_286" />
+    <input name="specular" type="float" value="0.15" />
+    <input name="specular_roughness" type="float" value="0.9" />
+  </standard_surface>
+  <surfacematerial name="bark" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="bark_shader_287" />
+  </surfacematerial>
+  <multiply name="mul_288" type="float">
+    <input name="in1" type="float" nodename="clamp_12" />
+    <input name="in2" type="float" value="0.35" />
+  </multiply>
+  <add name="add_289" type="float">
+    <input name="in1" type="float" nodename="mul_288" />
+    <input name="in2" type="float" value="0.8" />
+  </add>
+  <multiply name="cmul_290" type="color3">
+    <input name="in1" type="color3" nodename="paintcolour_13" />
+    <input name="in2" type="float" nodename="add_289" />
+  </multiply>
+  <standard_surface name="leaf_shader_291" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="cmul_290" />
+    <input name="specular" type="float" value="0.25" />
+    <input name="specular_roughness" type="float" value="0.55" />
+    <input name="subsurface" type="float" value="0.25" />
+    <input name="subsurface_color" type="color3" nodename="paintcolour_13" />
+    <input name="thin_walled" type="boolean" value="true" />
+  </standard_surface>
+  <surfacematerial name="leaf" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="leaf_shader_291" />
+  </surfacematerial>
+  <multiply name="mul_292" type="float">
+    <input name="in1" type="float" nodename="clamp_12" />
+    <input name="in2" type="float" value="0.15" />
+  </multiply>
+  <add name="add_293" type="float">
+    <input name="in1" type="float" nodename="mul_292" />
+    <input name="in2" type="float" value="0.3" />
+  </add>
+  <standard_surface name="metal_shader_294" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="paintcolour_13" />
+    <input name="specular" type="float" value="0.6" />
+    <input name="specular_roughness" type="float" nodename="add_293" />
+  </standard_surface>
+  <surfacematerial name="metal" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="metal_shader_294" />
+  </surfacematerial>
+  <multiply name="mul_295" type="float">
+    <input name="in1" type="float" nodename="aggregate_220" />
+    <input name="in2" type="float" value="0.25" />
+  </multiply>
+  <add name="add_296" type="float">
+    <input name="in1" type="float" nodename="mul_295" />
+    <input name="in2" type="float" value="0.8" />
+  </add>
+  <multiply name="cmul_297" type="color3">
+    <input name="in1" type="color3" nodename="paintcolour_13" />
+    <input name="in2" type="float" nodename="add_296" />
+  </multiply>
+  <standard_surface name="street_paint_shader_298" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="cmul_297" />
+    <input name="specular" type="float" value="0.3" />
+    <input name="specular_roughness" type="float" value="0.7" />
+  </standard_surface>
+  <surfacematerial name="street_paint" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="street_paint_shader_298" />
+  </surfacematerial>
+
+  <!-- ===== lamp: street lamp + porch light glass (the Dusk look turns emission up) ===== -->
+  <geompropvalue name="lampon_299" type="float">
+    <input name="geomprop" type="string" value="lamp_on" />
+    <input name="default" type="float" value="0.0" />
+  </geompropvalue>
+  <multiply name="mul_300" type="float">
+    <input name="in1" type="float" nodename="lampon_299" />
+    <input name="in2" type="float" value="12.0" />
+  </multiply>
+  <standard_surface name="lamp_shader_301" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.55, 0.53, 0.48" />
+    <input name="specular" type="float" value="0.5" />
+    <input name="specular_roughness" type="float" value="0.2" />
+    <input name="emission" type="float" nodename="mul_300" />
+    <input name="emission_color" type="color3" value="1.0, 0.78, 0.45" />
+  </standard_surface>
+  <surfacematerial name="lamp" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="lamp_shader_301" />
+  </surfacematerial>
+
+  <!-- ===== clouds: a lit, cut-out cloud layer on a high dome (km-scale noise), shaded by the real sun + sky ===== -->
+  <multiply name="Pcloud_302" type="vector3">
+    <input name="in1" type="vector3" nodename="P_0" />
+    <input name="in2" type="vector3" value="0.0007, 0.004, 0.0028" />
+  </multiply>
+  <fractal3d name="cloudn_303" type="float">
+    <input name="position" type="vector3" nodename="Pcloud_302" />
+    <input name="octaves" type="integer" value="5" />
+    <input name="amplitude" type="float" value="1.0" />
+  </fractal3d>
+  <multiply name="mul_304" type="float">
+    <input name="in1" type="float" nodename="cloudn_303" />
+    <input name="in2" type="float" value="0.5" />
+  </multiply>
+  <add name="add_305" type="float">
+    <input name="in1" type="float" nodename="mul_304" />
+    <input name="in2" type="float" value="0.5" />
+  </add>
+  <clamp name="clamp_306" type="float">
+    <input name="in" type="float" nodename="add_305" />
+    <input name="low" type="float" value="0.0" />
+    <input name="high" type="float" value="1.0" />
+  </clamp>
+  <smoothstep name="smooth_307" type="float">
+    <input name="in" type="float" nodename="clamp_306" />
+    <input name="low" type="float" value="0.6" />
+    <input name="high" type="float" value="0.85" />
+  </smoothstep>
+  <multiply name="mul_308" type="float">
+    <input name="in1" type="float" nodename="smooth_307" />
+    <input name="in2" type="float" value="0.8" />
+  </multiply>
+  <mix name="mixc_309" type="color3">
+    <input name="fg" type="color3" value="1.0, 1.0, 1.0" />
+    <input name="bg" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="mix" type="float" nodename="mul_308" />
+  </mix>
+  <standard_surface name="clouds_shader_310" type="surfaceshader">
+    <input name="base_color" type="color3" value="1.0, 0.98, 0.96" />
+    <input name="base" type="float" value="0.8" />
+    <input name="specular" type="float" value="0.0" />
+    <input name="emission" type="float" value="0.35" />
+    <input name="emission_color" type="color3" value="1.0, 0.97, 0.94" />
+    <input name="opacity" type="color3" nodename="mixc_309" />
+    <input name="thin_walled" type="boolean" value="true" />
+  </standard_surface>
+  <surfacematerial name="clouds" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="clouds_shader_310" />
+  </surfacematerial>
+
+  <!-- ===== sky: an emissive backdrop, colour from displayColor (the night sky dome geometry) ===== -->
+  <geompropvalue name="skycol_311" type="color3">
+    <input name="geomprop" type="string" value="skycol" />
+    <input name="default" type="color3" value="0.02, 0.03, 0.08" />
+  </geompropvalue>
+  <standard_surface name="sky_shader_312" type="surfaceshader">
+    <input name="base" type="float" value="0.0" />
+    <input name="specular" type="float" value="0.0" />
+    <input name="emission" type="float" value="1.0" />
+    <input name="emission_color" type="color3" nodename="skycol_311" />
+  </standard_surface>
+  <surfacematerial name="sky" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="sky_shader_312" />
+  </surfacematerial>
+</materialx>

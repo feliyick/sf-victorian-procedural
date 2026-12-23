@@ -20,15 +20,19 @@ Replicator reads every part label and each house's window glow follows the time_
 --instance-houses makes them native instances (variants share a prototype; less memory) at the cost of part labels.
 Trees, street lamps (PointInstancers) are always instanced. Ground / streets / props bind to /World/Looks (MDL).
 """
-import argparse, json, math, os, re, shutil, time
+import argparse, json, math, os, re, shutil, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
 ap.add_argument('--seed', type=int, default=4)
 ap.add_argument('--out', default=None)
-ap.add_argument('--mtlx', default=os.path.join(HERE, 'materials', 'house_materials_v16_isaac.mtlx'),
+ap.add_argument('--mtlx', default=os.path.join(HERE, 'materials', 'house_materials_v21_isaac.mtlx'),
                 help='the MaterialX the MDL was generated from (build_materials.py --isaac: dimmer room boxes, sheer as transmission)')
-ap.add_argument('--mdl', default=os.path.join(HERE, 'materials', 'mdl_isaac'),
+ap.add_argument('--mdl', default=os.path.join(HERE, 'materials', 'mdl_isaac_v21'),
                 help='Isaac-compatible MDL (materials/build_mdl.py --no-support --isaac-compat, MaterialX 1.39.5)')
+ap.add_argument('--sky', default='photo', choices=('photo', 'clouds', 'gradient'),
+                help='dome sky set: photo = CC0 Poly Haven pure skies (materials/make_photo_skies.py; sun clamped, dome turned '
+                     'and the sun light tilted to where the photo\'s sun was), clouds = procedural (make_cloud_skies.py), '
+                     'gradient = the plain make_skies.py domes')
 ap.add_argument('--room-glow', type=float, default=300.0, help='night room (window interior) emission in Isaac (Isaac test: 200-400 warm, 2000 clips)')
 ap.add_argument('--closeups', default='28,29', help='lot ids that get a straight-on close-up camera')
 ap.add_argument('--security-cams', action='store_true',
@@ -49,6 +53,8 @@ from pxr import Usd, UsdGeom, UsdShade, UsdLux, Sdf, Gf, Kind, Vt
 hou.hipFile.load(os.path.join(HERE, 'SF_Neighbourhood_v1.hipnc'), suppress_save_prompt=True, ignore_load_warnings=True)
 geo = hou.node('/obj/sf_neighbourhood')
 ctrl = geo.node('NB_CONTROLS'); ctrl.parm('seed').set(a.seed)
+sys.path.insert(0, HERE); import stair_kit
+stair_kit.ensure(geo.node('house_points').geometry())          # this seed's front stairs (Street Drop per lot), cached
 S = ctrl.evalParm('size')
 # shared across seeds: <export root>/houses/ (one asset per house variant) and <export root>/materials/;
 # each seed folder holds only its scene.usd + manifest.json (a few MB), so hundreds of seeds stay small
@@ -74,10 +80,12 @@ def mdl_material(stage, path, mat, rel_mdl_dir):
 if os.path.isdir(OUT): shutil.rmtree(OUT)
 os.makedirs(OUT)
 
-CLASS_IDS = {'background': 0, 'wall': 1, 'window': 2, 'door': 3, 'garage': 4, 'bay': 5, 'stairs': 6, 'porch': 7, 'roof': 8,
+CLASS_IDS = {'parking_sign': 26, 'mailbox': 27, 'bus_stop': 28, 'trolley_wire': 29, 'parking_meter': 30, 'doorbell_panel': 31, 'tactile_paving': 32, 'street_name': 33,
+             'background': 0, 'wall': 1, 'window': 2, 'door': 3, 'garage': 4, 'bay': 5, 'stairs': 6, 'porch': 7, 'roof': 8,
              'ornament': 9, 'house_number': 10, 'road': 11, 'sidewalk': 12, 'vegetation': 13, 'street_furniture': 14,
-             'distant_building': 15, 'doorbell': 16, 'terrain': 0,
-             'car': 17, 'trash_bin': 18, 'fire_hydrant': 19, 'road_marking': 20, 'driveway': 21}
+             'distant_building': 15, 'doorbell': 16, 'terrain': 34, 'planter': 35, 'little_free_library': 36, 'bench': 37,
+             'car': 17, 'trash_bin': 18, 'fire_hydrant': 19, 'road_marking': 20, 'driveway': 21,
+             'stop_sign': 22, 'street_sign': 23, 'utility_pole': 24, 'power_line': 25}
 def label(prim, cls, taxonomy='class'):
     # Isaac reads both forms. Labels inherit down the tree and Replicator joins them ("bay,window"), so class labels go
     # on LEAF meshes only, and which-house goes in its own taxonomy ("house"), never mixed into "class".
@@ -100,7 +108,10 @@ OBJ = re.compile(r'^([a-z_]+?)(?:_(\d{3}))?$')
 # ---------------------------------------------------------------- 1. house variant assets (only those used)
 hp = ((geo.node('cam_check') if a.security_cams else None) or geo.node('house_points')).geometry()   # cam_check: security mounts re-checked against neighbours
 hgrp = hp.findPointGroup('house_pts')
+if hgrp is None or not hgrp.points():
+    sys.exit('seed %d has no houses (every block steeper than Max Street Grade became park): nothing to export' % a.seed)
 houses = [(pt.attribValue('lot_id'), pt.attribValue('file'), pt.position(), pt.attribValue('orient')) for pt in hgrp.points()]
+lot_stairs = {pt.attribValue('lot_id'): pt.attribValue('stair_file') for pt in hgrp.points()} if hp.findPointAttrib('stair_file') else {}
 used = sorted({f for _, f, _, _ in houses})
 lib = hou.text.expandString('$HIP/library/houses/')
 tmp = geo                                  # temporary export nodes live beside the plan, in memory only (never saved)
@@ -167,17 +178,53 @@ for f in used:
     if os.path.exists(dst) and os.path.getmtime(dst) > max(os.path.getmtime(lib + f), MDL_MTIME, os.path.getmtime(__file__)):
         continue                                   # exported by another seed, and nothing it depends on changed since
     new_assets += 1
-    export_asset(lib + f, os.path.join(SHARED, 'houses', f.replace('.bgeo.sc', '.usd')), 'house')
+    os.makedirs(os.path.dirname(dst), exist_ok=True)               # graded houses: ../graded/ beside houses/
+    export_asset(lib + f, dst, 'house')
+STAIR_LIB = os.path.join(HERE, 'library', 'stairs')
+for f in sorted({v for v in lot_stairs.values() if v}):        # each lot's own front stairs: same asset treatment
+    dst = os.path.join(SHARED, 'houses', f.replace('.bgeo.sc', '.usd'))
+    if os.path.exists(dst) and os.path.getmtime(dst) > max(os.path.getmtime(os.path.join(STAIR_LIB, f)), MDL_MTIME, os.path.getmtime(__file__)):
+        continue
+    new_assets += 1
+    export_asset(os.path.join(STAIR_LIB, f), dst, 'house')
 # street props (street_kit.py: cars, hydrants, bins) placed by street_dress: same treatment, shared across seeds
 pg = geo.node('OUT_PROPS').geometry() if geo.node('OUT_PROPS') else None
 props = []
-for gname in ('car_pts', 'hydrant_pts', 'bin_pts'):
+for gname in ('car_pts', 'hydrant_pts', 'bin_pts', 'sign_pts', 'pole_pts', 'furn_pts', 'paving_pts'):
     grp = pg.findPointGroup(gname) if pg else None
     if grp: props += [(pt.attribValue('prop_file'), pt.position(), pt.attribValue('orient'), [gname]) for pt in grp.points()]
 libp = hou.text.expandString('$HIP/library/props/')
 os.makedirs(os.path.join(SHARED, 'props'), exist_ok=True)
-for f in sorted({f for f, *_ in props}):
+# addresses (street_dress addr_pts: SF numbering per street, names = the corner blades) + the brass digits that spell
+# them over each door (sign_kit.py). A house design's own number is random per design and repeats, so it is switched off.
+ADDR, DIGITS, KERB = {}, {}, {}
+_ag = pg.findPointGroup('addr_pts') if pg else None
+_sj, _dj = os.path.join(libp, 'signs.json'), os.path.join(libp, 'digits.json')
+if _ag and os.path.exists(_sj) and os.path.exists(_dj):
+    _names = json.load(open(_sj))['names']; DIGITS = json.load(open(_dj))
+    _kerb = _ag.geometry().findPointAttrib('kerb_ok') is not None
+    for pt in _ag.points():
+        ADDR[int(pt.attribValue('lot_id'))] = (int(pt.attribValue('house_number')), _names[pt.attribValue('street_idx')])
+        if _kerb and pt.attribValue('kerb_ok'):
+            KERB[int(pt.attribValue('lot_id'))] = (pt.attribValue('kerb_P'), pt.attribValue('kerb_orient'))
+_ww = os.path.join(libp, 'street_wear.json')
+WEAR = json.load(open(_ww)) if os.path.exists(_ww) and KERB else {}
+HLIB = {}
+for e in json.load(open(os.path.join(lib, 'library.json'))):
+    for k in ('file', 'file_ns'):
+        if e.get(k): HLIB[e[k]] = e
+HDET = os.path.exists(os.path.join(libp, 'house_details.json')) and not a.instance_houses   # garage signs, mailboxes
+BELLS = json.load(open(os.path.join(libp, 'house_details.json'))) if HDET else {}             # flats bell panels
+if 'bell_panels' not in BELLS: BELLS = {}
+for f in sorted({f for f, *_ in props} | ({v['file'] for v in DIGITS['digits'].values()} if ADDR else set())
+                | ({'garage_sign.bgeo.sc', 'mailbox.bgeo.sc'} if HDET else set())
+                | ({'bell_button.bgeo.sc'} | {v['file'] for v in BELLS['bell_panels'].values()} if BELLS else set())
+                | ({WEAR['kerb_plate']} | {v['file'] for v in WEAR['kerb_digits'].values()} if WEAR else set())
+                | ({lv['plate'] for lv in WEAR.get('kerb_wear', {}).values()} | {f_ for lv in WEAR.get('kerb_wear', {}).values() for f_ in lv['digits'].values()})):
     dst = os.path.join(SHARED, 'props', f.replace('.bgeo.sc', '.usd'))
+    if not f.endswith('.bgeo.sc'):                                   # ready-made USD props (plant_kit.py: textured CC0 scans)
+        if not os.path.exists(dst): raise SystemExit('missing prop asset %s (run plant_kit.py)' % dst)
+        continue
     if not os.path.exists(dst) or os.path.getmtime(dst) < max(os.path.getmtime(libp + f), MDL_MTIME, os.path.getmtime(__file__)):
         export_asset(libp + f, dst, 'prop')
 print('house assets: %d variants used, %d newly exported (%.0fs)' % (len(used), new_assets, time.time() - t0), flush=True)
@@ -205,7 +252,9 @@ for (int j = 0; j < N; j++) for (int i = 0; i < N; i++) {
         if (!(pos && neg)) inpark = 1; }
     setprimattrib(0, "path", q, inpark ? "World/content/parks/ground/geo" : "World/content/ground/road/geo");
     setprimattrib(0, "material", q, inpark ? "plant" : "asphalt");
-    setprimattrib(0, "Cd", q, inpark ? {0.20, 0.38, 0.12} : {0.06, 0.06, 0.065});
+    float gn = noise(set(cx, 0, cz) * 0.045 + 3.1) * 0.7 + noise(set(cx, 0, cz) * 0.18 + 7.7) * 0.3;   // lush / dry lawn patches
+    vector grass = lerp({0.17, 0.34, 0.10}, {0.40, 0.42, 0.18}, smooth(0.45, 0.72, gn));
+    setprimattrib(0, "Cd", q, inpark ? grass : {0.06, 0.06, 0.065});
     setprimattrib(0, "semantic_id", q, inpark ? 13 : 11);
 }
 '''
@@ -217,11 +266,11 @@ keepg = gw
 yd = tmp.createNode('attribwrangle', 'gardens'); yd.setInput(0, geo.node('OUT_PLAN')); yd.parm('class').set(1)
 yd.parm('snippet').set('if (!inprimgroup(0, "yards", @primnum)) { removeprim(0, @primnum, 1); return; }\n'
                        's@path = "World/content/gardens/geo"; s@material = "plant"; v@Cd = {0.24, 0.42, 0.15}; i@semantic_id = 13;\n'
-                       'int pts[] = primpoints(0, @primnum); foreach (int p; pts) { vector P = point(0, "P", p); setpointattrib(0, "P", p, P + {0, 0.08, 0}); }')
+                       'int pts[] = primpoints(0, @primnum); foreach (int p; pts) { vector P = point(0, "P", p); setpointattrib(0, "P", p, P + {0, %.4f, 0}); }' % ctrl.evalParm('kerb_h'))   # yards flush with the sidewalk top
 # streets: sidewalk / kerb / hill road from OUT_STREETS
 sw = tmp.createNode('attribwrangle', 'streets'); sw.setInput(0, geo.node('OUT_STREETS')); sw.parm('class').set(1)
 sw.parm('snippet').set('string part = "road";\n'
-                       'string parts[] = array("kerb", "sidewalk", "driveway", "markings", "tree_well");\n'
+                       'string parts[] = array("kerb", "sidewalk", "driveway", "markings", "tree_well", "well_plants", "park_paths", "foundation", "steps", "wires", "trolley_wires");\n'
                        'foreach (string g; parts) if (inprimgroup(0, g, @primnum)) part = g;\n'
                        's@path = "World/content/streets/" + part + "/geo";\n'
                        'if (length(v@Cd) < 1e-6) v@Cd = s@material == "sidewalk" ? {0.36, 0.35, 0.33} : (s@material == "granite" ? {0.42, 0.42, 0.40} : {0.06, 0.06, 0.065});')
@@ -239,17 +288,59 @@ for (int k = 0; k < 6; k++) { float a = 2 * M_PI * k / 6; append(tb, addpoint(0,
 for (int k = 0; k < 6; k++) { int q = addprim(0, "poly", tb[k], tt[k], tt[(k + 1) % 6], tb[(k + 1) % 6]); setprimattrib(0, "material", q, "bark"); setprimattrib(0, "Cd", q, {0.28, 0.21, 0.15}); }
 for (int pr = 0; pr < nprimitives(0); pr++) setprimattrib(0, "path", pr, "geo");
 '''
-proto = tmp.createNode('attribwrangle', 'tree_proto'); proto.parm('class').set(0); proto.parm('snippet').set(TREE)
+# procedural tree library (tree_kit.py -> library/trees): one prototype per preset x seed, picked per point.
+# Street trees only from street presets, crowns capped at 3.2 m radius (sidewalk + setback, off the facades);
+# garden trees sized to their garden (pscale = crown radius the layout allowed). Falls back to the old sphere tree.
+TREE_WEIGHTS = {'plane': 3.0, 'plane_autumn': 0.8, 'brisbane_box': 3.0, 'ginkgo': 2.0, 'ginkgo_autumn': 0.6,
+                'purple_plum': 2.0, 'ficus': 2.0, 'elm': 2.0}
+TREE_LIB = os.path.join(HERE, 'library', 'trees')
+tlib = json.load(open(os.path.join(TREE_LIB, 'trees.json'))) if os.path.exists(os.path.join(TREE_LIB, 'trees.json')) else {}
+tfiles = sorted(f for f in tlib if os.path.exists(os.path.join(TREE_LIB, f)))
 tsrc = tmp.createNode('merge', 'tree_sources'); tsrc.setInput(0, geo.node('OUT_PLAN'))
 if geo.node('OUT_STREET_TREES'): tsrc.setInput(1, geo.node('OUT_STREET_TREES'))       # street trees in sidewalk wells
-tpts = tmp.createNode('attribwrangle', 'tree_points'); tpts.setInput(0, tsrc); tpts.parm('class').set(2)
-tpts.parm('snippet').set('if (!inpointgroup(0, "trees", @ptnum) && !inpointgroup(0, "street_trees", @ptnum)) { removepoint(0, @ptnum); return; }\n'
-                         'v@scale = set(@pscale, f@tree_h * 0.45, @pscale); @pscale = 1;')
-rmprims = tmp.createNode('attribwrangle', 'points_only'); rmprims.setInput(0, tpts); rmprims.parm('class').set(1)
-rmprims.parm('snippet').set('removeprim(0, @primnum, 0);')
-cp = tmp.createNode('copytopoints::2.0', 'trees'); cp.setInput(0, proto); cp.setInput(1, rmprims); cp.parm('pack').set(1)
-tag = tmp.createNode('attribwrangle', 'tree_tag'); tag.setInput(0, cp); tag.parm('class').set(1)
-tag.parm('snippet').set('s@usdinstancerpath = "/World/content/trees/instancer"; s@path = "/World/content/trees/instancer/Prototypes/tree"; i@semantic_id = 13;')
+if tfiles:
+    proto = tmp.createNode('merge', 'tree_protos')
+    for k, f in enumerate(tfiles):
+        fl = tmp.createNode('file', 'tree_%d' % k); fl.parm('file').set(os.path.join(TREE_LIB, f))
+        pv = tmp.createNode('attribwrangle', 'tree_%d_id' % k); pv.setInput(0, fl); pv.parm('class').set(1)
+        pv.parm('snippet').set('i@variant = %d; s@path = "geo";' % k)
+        proto.setInput(k, pv)
+    w = [TREE_WEIGHTS.get(tlib[f]['preset'], 1.0) for f in tfiles]
+    st_ = [int(tlib[f]['street']) for f in tfiles]
+    cw = [tlib[f]['crown_w'] for f in tfiles]
+    names = ['%s_s%d' % (tlib[f]['preset'], tlib[f]['seed']) for f in tfiles]
+    vex_arr = lambda v, t: 'array(' + ', '.join(('%d' if t == 'i' else '%.4f') % x for x in v) + ')'
+    tpts = tmp.createNode('attribwrangle', 'tree_points'); tpts.setInput(0, tsrc); tpts.parm('class').set(2)
+    tpts.parm('snippet').set(
+        'if (!inpointgroup(0, "trees", @ptnum) && !inpointgroup(0, "street_trees", @ptnum) && !inpointgroup(0, "park_trees", @ptnum)) { removepoint(0, @ptnum); return; }\n'
+        'float W[] = %s, CW[] = %s; int ST[] = %s;\n' % (vex_arr(w, 'f'), vex_arr(cw, 'f'), vex_arr(st_, 'i')) +
+        'int street = inpointgroup(0, "street_trees", @ptnum);\n'
+        'int sd = i@tree_seed != 0 ? i@tree_seed : int(@P.x * 37.0 + @P.z * 101.0);\n'
+        'float tot = 0; for (int k = 0; k < len(W); k++) if (!street || ST[k]) tot += W[k];\n'
+        'float pick = rand(sd * 0.137 + 5.1) * tot; int v = 0;\n'
+        'for (int k = 0; k < len(W); k++) { if (street && !ST[k]) continue; v = k; pick -= W[k]; if (pick <= 0) break; }\n'
+        'float s = street ? min(fit01(rand(sd * 0.311 + 2.7), 0.9, 1.15), 7.6 / CW[v]) : clamp(@pscale * 2.0 / CW[v], 0.45, 1.1);\n'
+        'float sy = street ? fit01(rand(sd * 0.517 + 4.9), 1.1, 1.4) : 1.0;           // street trees: taller than wide (SF: 9-13 m)\n'
+        'i@variant = v; @pscale = s; v@scale = set(1, sy, 1);\n'
+        'p@orient = quaternion(rand(sd * 0.73 + 1.3) * 2 * M_PI, {0, 1, 0});')
+    rmprims = tmp.createNode('attribwrangle', 'points_only'); rmprims.setInput(0, tpts); rmprims.parm('class').set(1)
+    rmprims.parm('snippet').set('removeprim(0, @primnum, 0);')
+    cp = tmp.createNode('copytopoints::2.0', 'trees'); cp.setInput(0, proto); cp.setInput(1, rmprims); cp.parm('pack').set(1)
+    cp.parm('useidattrib').set(1); cp.parm('idattrib').set('variant')
+    tag = tmp.createNode('attribwrangle', 'tree_tag'); tag.setInput(0, cp); tag.setInput(1, rmprims); tag.parm('class').set(1)
+    tag.parm('snippet').set('string NM[] = array(%s);\n' % ', '.join('"%s"' % n for n in names) +   # one packed tree per point, in point order
+                            's@usdinstancerpath = "/World/content/trees/instancer"; i@semantic_id = 13;\n'
+                            's@path = "/World/content/trees/instancer/Prototypes/tree_" + NM[point(1, "variant", @primnum)];')
+else:
+    proto = tmp.createNode('attribwrangle', 'tree_proto'); proto.parm('class').set(0); proto.parm('snippet').set(TREE)
+    tpts = tmp.createNode('attribwrangle', 'tree_points'); tpts.setInput(0, tsrc); tpts.parm('class').set(2)
+    tpts.parm('snippet').set('if (!inpointgroup(0, "trees", @ptnum) && !inpointgroup(0, "street_trees", @ptnum) && !inpointgroup(0, "park_trees", @ptnum)) { removepoint(0, @ptnum); return; }\n'
+                             'v@scale = set(@pscale, f@tree_h * 0.45, @pscale); @pscale = 1;')
+    rmprims = tmp.createNode('attribwrangle', 'points_only'); rmprims.setInput(0, tpts); rmprims.parm('class').set(1)
+    rmprims.parm('snippet').set('removeprim(0, @primnum, 0);')
+    cp = tmp.createNode('copytopoints::2.0', 'trees'); cp.setInput(0, proto); cp.setInput(1, rmprims); cp.parm('pack').set(1)
+    tag = tmp.createNode('attribwrangle', 'tree_tag'); tag.setInput(0, cp); tag.parm('class').set(1)
+    tag.parm('snippet').set('s@usdinstancerpath = "/World/content/trees/instancer"; s@path = "/World/content/trees/instancer/Prototypes/tree"; i@semantic_id = 13;')
 # street lamps: the lamp asset (lamp_proto.vfl, same as the single street) instanced onto every lamp point
 lproto = tmp.createNode('attribwrangle', 'lamp_proto_x'); lproto.parm('class').set(0)
 lproto.parm('snippet').set(open(os.path.join(HERE, 'lamp_proto.vfl')).read())
@@ -266,7 +357,72 @@ for k, v in (('enable_partitionattribs', 1), ('partitionattribs', 'material'), (
     ll.parm(k).set(v)
 lamps_layer = ll.stage().Flatten()
 # backdrop (nb_backdrop): terrain beyond the map, far hills, distant city, Sutro Tower
-parts = [keepg, yd, sw]
+# block fill: the ground inside every block, planted like the gardens (same material and colour, 3 cm over the bare
+# ground, 1 cm under the gardens, which sit flush with the sidewalk top): bits of block no lot or garden covers (the sharp tips of the triangular blocks the
+# contour road cuts) read as planting instead of bare asphalt. Fan from the centre, each triangle split to ~3 m (the ground grid is 4 m).
+bf = tmp.createNode('attribwrangle', 'block_fill'); bf.setInput(0, geo.node('OUT_PLAN')); bf.parm('class').set(0)
+bf.parm('snippet').set(r'''
+#include "nb_lib.h"
+function float front_sink(vector X; vector LQ[], LM[], LFD[]; float LSB[]; int LS[]) {
+    for (int l = 0; l < len(LS); l++) {
+        float dep = dot(LM[l] - X, LFD[l]);                           // 0 at the property line, + into the lot
+        if (dep < -0.05 || dep > LSB[l] + 1.0) continue;
+        int pos = 0, neg = 0;
+        for (int e = 0; e < 4; e++) {
+            vector a = LQ[LS[l] + e], b = LQ[LS[l] + (e + 1) % 4];
+            float cr = (b.x - a.x) * (X.z - a.z) - (b.z - a.z) * (X.x - a.x);
+            if (cr > 1e-4) pos = 1; else if (cr < -1e-4) neg = 1;
+        }
+        if (!(pos && neg)) return 0.5;
+    }
+    return 0.0;
+}
+float hx[] = detail(0, "hill_x"), hz[] = detail(0, "hill_z"), hh[] = detail(0, "hill_h"), hr[] = detail(0, "hill_r");
+float tx = detail(0, "tilt_x"), tz = detail(0, "tilt_z");
+int np = nprimitives(0);
+// lot front strips (property line -> 1 m behind the facade) are always paved over; there the fill sinks 0.5 m so it can
+// never show through a driveway apron that dips to a lower garage floor (it read as green paint on the sidewalk)
+vector LM[], LFD[]; float LSB[]; int LS[];
+vector LQ[];
+for (int pr = 0; pr < np; pr++) {
+    if (!inprimgroup(0, "lots", pr)) continue;
+    int lp[] = primpoints(0, pr);
+    if (len(lp) != 4) continue;
+    append(LS, len(LQ));
+    foreach (int q; lp) { vector Q = point(0, "P", q); append(LQ, set(Q.x, 0, Q.z)); }
+    vector fm = prim(0, "front_mid", pr), fd = prim(0, "front", pr);
+    float sb_ = prim(0, "setback", pr);
+    append(LM, set(fm.x, 0, fm.z)); append(LFD, normalize(set(fd.x, 0, fd.z))); append(LSB, sb_);
+}
+for (int pr = 0; pr < np; pr++) {
+    if (!inprimgroup(0, "blocks", pr)) continue;
+    int pts[] = primpoints(0, pr);
+    vector V[]; foreach (int p; pts) { vector P = point(0, "P", p); append(V, set(P.x, 0, P.z)); }
+    vector c = 0; foreach (vector v; V) c += v; c /= max(len(V), 1);
+    for (int i = 0; i < len(V); i++) {
+        vector A = c, B = V[i], C = V[(i + 1) % len(V)];
+        int k = max(1, int(ceil(max(distance(A, B), max(distance(B, C), distance(A, C))) / 3.0)));
+        int ids[];
+        for (int r = 0; r <= k; r++) for (int q = 0; q <= k - r; q++) {
+            vector X = A + (B - A) * (float(r) / k) + (C - A) * (float(q) / k);
+            X.y = nb_height(X.x, X.z, hx, hz, hh, hr, tx, tz) + KHF - 0.01;   // 1 cm under the sidewalk top: flush, no step
+            X.y -= front_sink(set(X.x, 0, X.z), LQ, LM, LFD, LSB, LS);
+            append(ids, addpoint(0, X));
+        }
+        // row r holds k - r + 1 points, starting at index off(r)
+        int off[]; int o = 0; for (int r = 0; r <= k; r++) { append(off, o); o += k - r + 1; }
+        for (int r = 0; r < k; r++) for (int q = 0; q < k - r; q++) {
+            int f = addprim(0, "poly", ids[off[r] + q], ids[off[r + 1] + q], ids[off[r] + q + 1]);
+            setprimattrib(0, "fill", f, 1);
+            if (q < k - r - 1) { int g = addprim(0, "poly", ids[off[r] + q + 1], ids[off[r + 1] + q], ids[off[r + 1] + q + 1]); setprimattrib(0, "fill", g, 1); }
+        }
+    }
+}
+for (int pr = 0; pr < np; pr++) removeprim(0, pr, 1);                 // keep only the fill
+'''.replace('float tx = detail(0, "tilt_x")', 'float KHF = %.4f; float tx = detail(0, "tilt_x")' % ctrl.evalParm('kerb_h')))
+bfa = tmp.createNode('attribwrangle', 'block_fill_attrs'); bfa.setInput(0, bf); bfa.parm('class').set(1)
+bfa.parm('snippet').set('s@path = "World/content/gardens/geo"; s@material = "plant"; v@Cd = {0.24, 0.42, 0.15}; i@semantic_id = 13;')
+parts = [keepg, yd, bfa, sw]
 if geo.node('OUT_BACKDROP'):
     bdw = tmp.createNode('attribwrangle', 'backdrop'); bdw.setInput(0, geo.node('OUT_BACKDROP')); bdw.parm('class').set(1)
     bdw.parm('snippet').set('s@path = "World/content/backdrop/" + (inprimgroup(0, "bd_city", @primnum) ? "city" : '
@@ -282,6 +438,33 @@ for k, v in (('enable_partitionattribs', 1), ('partitionattribs', 'material'), (
              ('enable_packedhandling', 1), ('packedhandling', 'pointinstancer')):
     tl.parm(k).set(v)
 ground_layer = gl.stage().Flatten(); trees_layer = tl.stage().Flatten()
+# distant city near the map: our own houses, simplified (lod_kit.py), one prototype per design (PointInstancer)
+lod_layer = None
+_lj = os.path.join(HERE, 'library', 'houses_lod', 'lod.json')
+_bh = geo.node('OUT_BACKDROP_HOUSES')
+if os.path.exists(_lj) and _bh and _bh.geometry() and len(_bh.geometry().points()):
+    _l = json.load(open(_lj))
+    lproto = tmp.createNode('merge', 'lod_protos')
+    for k, e in enumerate(_l):
+        lf = tmp.createNode('file', 'lod_%d' % k); lf.parm('file').set(os.path.join(HERE, 'library', 'houses_lod', e['file']))
+        lv = tmp.createNode('attribwrangle', 'lod_%d_id' % k); lv.setInput(0, lf); lv.parm('class').set(1)
+        lv.parm('snippet').set('i@variant = %d; s@path = "geo"; i@semantic_id = 15;' % k)
+        lproto.setInput(k, lv)
+    lpts = tmp.createNode('attribwrangle', 'lod_points'); lpts.setInput(0, _bh); lpts.parm('class').set(2)
+    lpts.parm('snippet').set('i@variant = i@lod; @pscale = 1; v@scale = {1, 1, 1};')
+    lcp = tmp.createNode('copytopoints::2.0', 'lod_houses'); lcp.setInput(0, lproto); lcp.setInput(1, lpts); lcp.parm('pack').set(1)
+    lcp.parm('useidattrib').set(1); lcp.parm('idattrib').set('variant')
+    ltag = tmp.createNode('attribwrangle', 'lod_tag'); ltag.setInput(0, lcp); ltag.setInput(1, lpts); ltag.parm('class').set(1)
+    ltag.parm('snippet').set('s@usdinstancerpath = "/World/content/backdrop/houses/instancer"; i@semantic_id = 15;\n'
+                             'int lv_ = point(1, "variant", @primnum); s@path = sprintf("/World/content/backdrop/houses/instancer/Prototypes/lod_%02d", lv_);')
+    ll2 = hou.node('/stage').createNode('sopimport'); ll2.parm('soppath').set(ltag.path())
+    for k, v in (('enable_partitionattribs', 1), ('partitionattribs', 'material'), ('enable_attribs', 1), ('attribs', ATTRS),
+                 ('enable_packedhandling', 1), ('packedhandling', 'pointinstancer')):
+        ll2.parm(k).set(v)
+    _lst = ll2.stage()
+    if _lst is None: raise SystemExit("LOD houses: %s | %s | %s" % (ll2.errors(), ltag.errors(), lcp.errors()))
+    lod_layer = _lst.Flatten()
+    print('distant houses: %d instances of %d designs' % (len(_bh.geometry().points()), len(_l)), flush=True)
 print('ground + trees (%.0fs)' % (time.time() - t0), flush=True)
 
 # ---------------------------------------------------------------- 3. the scene
@@ -294,15 +477,17 @@ content = UsdGeom.Xform.Define(sc, '/World/content'); content.AddRotateXOp().Set
 root = sc.GetRootLayer()
 for lay_src, path in ((ground_layer, '/World/content/ground'), (ground_layer, '/World/content/streets'), (ground_layer, '/World/content/gardens'),
                       (ground_layer, '/World/content/backdrop'),
-                      (ground_layer, '/World/content/parks'), (trees_layer, '/World/content/trees'), (lamps_layer, '/World/content/street_lamps')):
-    if lay_src.GetPrimAtPath(path):
+                      (ground_layer, '/World/content/parks'), (trees_layer, '/World/content/trees'), (lamps_layer, '/World/content/street_lamps'),
+                      (lod_layer, '/World/content/backdrop/houses')):
+    if lay_src and lay_src.GetPrimAtPath(path):
         Sdf.CopySpec(lay_src, path, root, path)
 fix_subsets(sc, '/World/content')
 for path, cls in (('/World/content/ground/road', 'road'), ('/World/content/streets/road', 'road'), ('/World/content/streets/sidewalk', 'sidewalk'),
                   ('/World/content/streets/kerb', 'sidewalk'), ('/World/content/streets/driveway', 'driveway'),
-                  ('/World/content/streets/markings', 'road_marking'), ('/World/content/streets/tree_well', 'vegetation'),
+                  ('/World/content/streets/markings', 'road_marking'), ('/World/content/streets/foundation', 'wall'), ('/World/content/streets/steps', 'stairs'), ('/World/content/streets/tree_well', 'vegetation'), ('/World/content/streets/well_plants', 'vegetation'), ('/World/content/streets/park_paths', 'sidewalk'),
+                  ('/World/content/streets/wires', 'power_line'), ('/World/content/streets/trolley_wires', 'trolley_wire'),
                   ('/World/content/backdrop/terrain', 'terrain'), ('/World/content/backdrop/city', 'distant_building'),
-                  ('/World/content/backdrop/sutro_tower', 'distant_building'),
+                  ('/World/content/backdrop/sutro_tower', 'distant_building'), ('/World/content/backdrop/houses', 'distant_building'),
                   ('/World/content/gardens', 'vegetation'), ('/World/content/parks', 'vegetation'),
                   ('/World/content/trees', 'vegetation'), ('/World/content/street_lamps', 'street_furniture')):
     p = sc.GetPrimAtPath(path)
@@ -312,6 +497,43 @@ for path, cls in (('/World/content/ground/road', 'road'), ('/World/content/stree
 for q in sc.Traverse():                                  # ground, streets, backdrop: double-sided like Karma (see export_asset)
     if q.GetTypeName() == 'Mesh': UsdGeom.Mesh(q).CreateDoubleSidedAttr(True)
 UsdGeom.Xform.Define(sc, '/World/content/houses')
+ADDRESSED = []
+_bells = {}
+def bell_local(f):
+    # the doorbell's box in the house's own frame, from its exported asset (cached per design)
+    if f not in _bells:
+        st_ = Usd.Stage.Open(os.path.join(SHARED, 'houses', f.replace('.bgeo.sc', '.usd')))
+        bp = next((q for q in Usd.PrimRange(st_.GetPrimAtPath('/house')) if q.GetName().startswith('doorbell')), None) if st_ else None
+        r = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render']).ComputeLocalBound(bp).ComputeAlignedRange() if bp else None
+        _bells[f] = (tuple(r.GetMin()), tuple(r.GetMax())) if r and not r.IsEmpty() else None
+        _bellrel[f] = str(bp.GetPath())[len('/house'):] if bp else None
+    return _bells[f]
+_bellrel = {}
+def hlib(f):
+    # graded / corner houses (../graded/house_s<seed>_p<pal>[_g+LL-RR][_cR+AA+BB][_ns]) keep their design's door: look it up
+    return HLIB.get(f) or HLIB.get(re.sub(r'_g[+-]\d\d[+-]\d\d|_c(?:[LR][+-]\d\d[+-]\d\d)+', '', os.path.basename(f))) or {}
+# flats: units per addressed lot. 'doors' = the design has 2-3 front doors side by side (library units / unit_x0 / unit_x1,
+# house HDA flats); 'shared' = one front door shared by 2-3 flats (~35 % of the other buildings); 'single'. Every unit
+# gets its own SF number: each block face is renumbered in order so a building's units are consecutive (1601, 1603,
+# 1605) and the next building carries on. A block face with too many units keeps its numbers (units share it).
+UNITS = {}
+for lot, f, P, q in houses:
+    lot, e = int(lot), hlib(f)
+    if lot in UNITS or lot not in ADDR or e.get('door_x1', 0) - e.get('door_x0', 0) <= 0.1: continue
+    r = (lot * 7919 + 15485863 + a.seed * 31) % 1000 / 1000.0
+    UNITS[lot] = (dict(n=e['units'], kind='doors') if e.get('units', 1) > 1 else
+                  dict(n=3 if r < 0.08 else 2, kind='shared') if r < 0.35 else dict(n=1, kind='single'))
+_faces, n_crowded = {}, 0
+for lot, (num, street) in ADDR.items(): _faces.setdefault((street, num // 100, num % 2), []).append((num, lot))
+for (street, hund, odd), lst in _faces.items():
+    nxt = hund * 100 + (1 if odd else 2)
+    fits = nxt + 2 * (sum(UNITS.get(l, {'n': 1})['n'] for _, l in lst) - 1) <= hund * 100 + 99
+    n_crowded += not fits
+    for num, lot in sorted(lst):
+        u = UNITS.setdefault(lot, dict(n=1, kind='single'))
+        u['nums'] = [nxt + 2 * k for k in range(u['n'])] if fits else [num] * u['n']
+        nxt += 2 * u['n']
+        ADDR[lot] = (u['nums'][0], street)
 for lot, f, P, q in houses:
     hpth = '/World/content/houses/house_%04d' % lot
     x = UsdGeom.Xform.Define(sc, hpth)
@@ -320,19 +542,148 @@ for lot, f, P, q in houses:
                     *[rot.at(2, c) for c in range(3)], 0, P[0], P[1], P[2], 1)
     x.AddTransformOp().Set(m)
     x.GetPrim().GetReferences().AddReference('../houses/' + f.replace('.bgeo.sc', '.usd'))
+    if lot_stairs.get(lot):                                    # + its stairs (root /house too: they compose into one house)
+        x.GetPrim().GetReferences().AddReference('../houses/' + lot_stairs[lot].replace('.bgeo.sc', '.usd'))
     x.GetPrim().SetInstanceable(not (not a.instance_houses))                   # houses sharing a variant share one prototype
     x.GetPrim().CreateAttribute('sfh:lot_id', Sdf.ValueTypeNames.Int).Set(int(lot))
     label(x.GetPrim(), 'house_%04d' % lot, taxonomy='house')       # which house, as its own taxonomy
+    e = hlib(f)
+    if int(lot) in ADDR and not a.instance_houses and e.get('door_x1', 0) - e.get('door_x0', 0) > 0.1:
+        num, street = ADDR[int(lot)]
+        U = UNITS[int(lot)]
+        sc.OverridePrim(hpth + '/house_number_900').SetActive(False)              # the design's own (random) number
+        dg = DIGITS['digits']; gap = DIGITS['gap']
+        def spell(parent, txt, cx, y, z, s=1.0):
+            # brass digits centred on cx (10 shared instanced digits, each copy labelled house_number); s scales them
+            widths = [(dg[c]['x1'] - dg[c]['x0']) * s for c in txt]
+            x0 = cx - (sum(widths) + gap * s * (len(txt) - 1)) * 0.5
+            for k, c in enumerate(txt):
+                dx = UsdGeom.Xform.Define(sc, parent + '/digit_%d' % k)
+                dx.AddTranslateOp().Set(Gf.Vec3d(x0 - dg[c]['x0'] * s, y, z))
+                if s != 1.0: dx.AddScaleOp().Set(Gf.Vec3f(s, s, s))
+                dx.GetPrim().GetReferences().AddReference('../props/' + dg[c]['file'].replace('.bgeo.sc', '.usd'))
+                dx.GetPrim().SetInstanceable(True); label(dx.GetPrim(), 'house_number')
+                x0 += widths[k] + gap * s
+        ny, nz = e['door_y1'] - 0.22, -e['door_rec'] + 0.06                    # the transom, as house_number_place.vfl
+        UsdGeom.Xform.Define(sc, hpth + '/address')
+        if U['kind'] == 'doors':                                               # flats with own doors: a number per door
+            for k in range(U['n']):
+                UsdGeom.Xform.Define(sc, hpth + '/address/unit_%d' % k)
+                spell(hpth + '/address/unit_%d' % k, str(U['nums'][k]), (e['unit_x0'][k] + e['unit_x1'][k]) * 0.5, ny, nz)
+        else:
+            spell(hpth + '/address', str(num), (e['door_x0'] + e['door_x1']) * 0.5, ny, nz)
+        # flats: the design's single doorbell becomes a bell panel (same spot): one labelled button + number card per unit
+        b = bell_local(f) if U['n'] > 1 and BELLS else None
+        if b:
+            mn, mx = b; cy = (mn[1] + mx[1]) * 0.5
+            if mx[0] - mn[0] < mx[2] - mn[2]:                                  # on a recess side wall, facing +x / -x
+                left = abs(mn[0] - e['door_x0']) < abs(mx[0] - e['door_x1'])
+                t, ry = ((mn[0] if left else mx[0]), cy, (mn[2] + mx[2]) * 0.5), (90.0 if left else -90.0)
+            else:
+                t, ry = ((mn[0] + mx[0]) * 0.5, cy, mn[2]), 0.0
+            if _bellrel.get(f): sc.OverridePrim(hpth + _bellrel[f]).SetActive(False)
+            pn = BELLS['bell_panels'][str(U['n'])]
+            pp = UsdGeom.Xform.Define(sc, hpth + '/bell_panel')
+            pp.AddTranslateOp().Set(Gf.Vec3d(*t))
+            if ry: pp.AddRotateYOp().Set(ry)
+            pl_ = UsdGeom.Xform.Define(sc, hpth + '/bell_panel/plate').GetPrim()
+            pl_.GetReferences().AddReference('../props/' + pn['file'].replace('.bgeo.sc', '.usd')); pl_.SetInstanceable(True)
+            label(pl_, 'doorbell_panel')
+            for k, row in enumerate(pn['rows']):
+                bt = UsdGeom.Xform.Define(sc, hpth + '/bell_panel/button_%d' % k)
+                bt.AddTranslateOp().Set(Gf.Vec3d(*row['button']))
+                bt.GetPrim().GetReferences().AddReference('../props/bell_button.usd'); bt.GetPrim().SetInstanceable(True)
+                label(bt.GetPrim(), 'doorbell')
+                bt.GetPrim().CreateAttribute('sfh:unit', Sdf.ValueTypeNames.Int).Set(k + 1)
+                bt.GetPrim().CreateAttribute('sfh:house_number', Sdf.ValueTypeNames.Int).Set(U['nums'][k])
+                UsdGeom.Xform.Define(sc, hpth + '/bell_panel/card_%d' % k)
+                spell(hpth + '/bell_panel/card_%d' % k, str(U['nums'][k]), row['card'][0], row['card'][1], row['card'][2], pn['card_digit_scale'])
+            U['panel'] = True
+        x.GetPrim().CreateAttribute('sfh:units', Sdf.ValueTypeNames.Int).Set(U['n'])
+        x.GetPrim().CreateAttribute('sfh:unit_numbers', Sdf.ValueTypeNames.IntArray).Set(U['nums'])
+        x.GetPrim().CreateAttribute('sfh:entry', Sdf.ValueTypeNames.String).Set(U['kind'])
+        addr = '%d %s' % (num, street)
+        for k_, v_ in (('sfh:address', addr), ('sfh:street', street)):
+            x.GetPrim().CreateAttribute(k_, Sdf.ValueTypeNames.String).Set(v_)
+        x.GetPrim().CreateAttribute('sfh:house_number', Sdf.ValueTypeNames.Int).Set(num)
+        label(x.GetPrim(), addr, taxonomy='address')
+        ADDRESSED.append((int(lot), num, street, hpth, e, U))
+    if HDET and e:
+        hrnd = lambda k: (int(lot) * 7919 + k * 104729 + a.seed * 31) % 1000 / 1000.0
+        def mount(name, asset, t, ry, cls):
+            m = UsdGeom.Xform.Define(sc, hpth + '/' + name)
+            m.AddTranslateOp().Set(Gf.Vec3d(*t))
+            if ry: m.AddRotateYOp().Set(ry)
+            m.GetPrim().GetReferences().AddReference('../props/' + asset)
+            m.GetPrim().SetInstanceable(True); label(m.GetPrim(), cls)
+        # SF garages: a tow-away plate on ~60 % of garage doors (door face ~0.09 m behind the wall plane in every design)
+        if e.get('garage_x1', 0) - e.get('garage_x0', 0) > 1.5 and hrnd(1) < 0.6:
+            gx = (e['garage_x0'] + e['garage_x1']) * 0.5 + (hrnd(2) - 0.5) * 0.6
+            mount('garage_sign', 'garage_sign.usd', (gx, min(1.5, e['garage_top'] - 0.45), -0.085), 0, 'parking_sign')
+        # a wall mailbox mirroring the doorbell across the door (same wall type: facade beside the opening, or the
+        # opposite side wall of a deep entry recess), on ~75 % of houses
+        b = bell_local(f)
+        if b and hrnd(3) < 0.75:
+            (mn, mx), dc = b, (e['door_x0'] + e['door_x1']) * 0.5
+            cy = (mn[1] + mx[1]) * 0.5 + 0.06
+            if mx[0] - mn[0] < mx[2] - mn[2]:                  # side wall of the recess: bell faces +x or -x
+                left = abs(mn[0] - e['door_x0']) < abs(mx[0] - e['door_x1'])
+                wx = e['door_x1'] if left else e['door_x0']    # the opposite wall, facing back across the recess
+                mount('mailbox', 'mailbox.usd', (wx, cy, (mn[2] + mx[2]) * 0.5), -90.0 if left else 90.0, 'mailbox')
+            else:                                              # on the facade beside the opening
+                bx = (mn[0] + mx[0]) * 0.5
+                mount('mailbox', 'mailbox.usd', (2 * dc - bx, cy, mn[2]), 0, 'mailbox')
 UsdGeom.Xform.Define(sc, '/World/content/props')
 nprops = {}
 for f, P, q, groups in props:
-    kind = 'cars' if 'car_pts' in groups else ('hydrants' if 'hydrant_pts' in groups else 'bins')
+    kind = 'cars' if 'car_pts' in groups else ('hydrants' if 'hydrant_pts' in groups else ('signs' if 'sign_pts' in groups else
+                                               ('poles' if 'pole_pts' in groups else ('furniture' if 'furn_pts' in groups else ('paving' if 'paving_pts' in groups else 'bins')))))
     k = nprops.get(kind, 0); nprops[kind] = k + 1
-    x = UsdGeom.Xform.Define(sc, '/World/content/props/%s/%s_%04d' % (kind, kind[:-1], k))
+    x = UsdGeom.Xform.Define(sc, '/World/content/props/%s/%s_%04d' % (kind, kind[:-1] if kind.endswith('s') else kind, k))
     rot = hou.Quaternion(q[0], q[1], q[2], q[3]).extractRotationMatrix3()
     x.AddTransformOp().Set(Gf.Matrix4d(*[rot.at(0, c) for c in range(3)], 0, *[rot.at(1, c) for c in range(3)], 0,
                                        *[rot.at(2, c) for c in range(3)], 0, P[0], P[1], P[2], 1))
     x.GetPrim().GetReferences().AddReference('../props/' + f.replace('.bgeo.sc', '.usd'))
+    if kind == 'cars':
+        # library cars are ~90k faces each and a city holds hundreds: native instances (one prototype per model /
+        # paint variant). A car is ONE labelled object, so its class goes on the instance prim itself (Replicator
+        # does not read labels inside an instance); each instance is its own prim = its own instance id.
+        x.GetPrim().SetInstanceable(True)
+        label(x.GetPrim(), 'car')
+# the address stencilled on the kerb face in front of each lot (street_dress kerb_P / kerb_orient): a white patch and
+# black digits, each a native instance (11 shared prototypes), labelled house_number
+nkerb = 0
+if WEAR:
+    UsdGeom.Xform.Define(sc, '/World/content/props/kerb_numbers')
+    kd = WEAR['kerb_digits']
+    kw, nkerb_lv = WEAR.get('kerb_wear', {}), [0, 0, 0, 0]
+    for lot, (KP, KQ) in sorted(KERB.items()):
+        if lot not in ADDR: continue
+        # SF repaints kerb numbers rarely: ~45 % crisp, 30 % worn, 17 % faded, 8 % gone (level 3: nothing placed)
+        r = (lot * 104729 + a.seed * 7919 + 2654435) % 1000 / 1000.0
+        lv = 0 if r < 0.45 or not kw else 1 if r < 0.75 else 2 if r < 0.92 else 3
+        nkerb_lv[lv] += 1
+        if lv == 3: continue
+        plate_f = WEAR['kerb_plate'] if lv == 0 else kw[str(lv)]['plate']
+        dfile = (lambda c: kd[c]['file']) if lv == 0 else (lambda c, lv=lv: kw[str(lv)]['digits'][c])
+        txt = str(ADDR[lot][0])
+        x = UsdGeom.Xform.Define(sc, '/World/content/props/kerb_numbers/kerb_%04d' % lot)
+        rot = hou.Quaternion(KQ[0], KQ[1], KQ[2], KQ[3]).extractRotationMatrix3()
+        x.AddTransformOp().Set(Gf.Matrix4d(*[rot.at(0, c) for c in range(3)], 0, *[rot.at(1, c) for c in range(3)], 0,
+                                           *[rot.at(2, c) for c in range(3)], 0, KP[0], KP[1], KP[2], 1))
+        pl = UsdGeom.Xform.Define(sc, x.GetPath().AppendChild('plate')).GetPrim()
+        pl.GetReferences().AddReference('../props/' + plate_f.replace('.bgeo.sc', '.usd')); pl.SetInstanceable(True)
+        label(pl, 'house_number')
+        widths = [kd[c]['x1'] - kd[c]['x0'] for c in txt]; gap = 0.01
+        x0 = -(sum(widths) + gap * (len(txt) - 1)) * 0.5
+        for k, c in enumerate(txt):
+            dx = UsdGeom.Xform.Define(sc, x.GetPath().AppendChild('digit_%d' % k))
+            dx.AddTranslateOp().Set(Gf.Vec3d(x0 - kd[c]['x0'], 0, 0))
+            dx.GetPrim().GetReferences().AddReference('../props/' + dfile(c).replace('.bgeo.sc', '.usd'))
+            dx.GetPrim().SetInstanceable(True); label(dx.GetPrim(), 'house_number')
+            x0 += widths[k] + gap
+        x.GetPrim().CreateAttribute('sfh:legibility', Sdf.ValueTypeNames.String).Set(('crisp', 'worn', 'faded')[lv])
+        nkerb += 1
 # materials: the .mtlx, and a binding over on every material subset (authored here in the root layer)
 # everything that is not a house or prop (ground, streets, tree/lamp prototypes) binds to scene-level MDL looks.
 # Houses and props bring their own looks (inside each asset; a house's room look carries the per-variant night glow),
@@ -419,7 +770,7 @@ for lot, f, P, q in houses:
     if int(lot) not in CLOSEUPS: continue
     rot = hou.Quaternion(q[0], q[1], q[2], q[3]).extractRotationMatrix3()
     hxa, fz = hou.Vector3(1, 0, 0) * rot, hou.Vector3(0, 0, 1) * rot          # house x axis, facade normal
-    W = [r for r in json.load(open(os.path.join(HERE, 'library', 'houses', 'library.json'))) if r['file'] == f][0]['W']
+    W = [pt.attribValue('W') for pt in hgrp.points() if pt.attribValue('file') == f][0]
     eye = P + hxa * (W * 0.5) + fz * 16.0 + hou.Vector3(0, 1.6, 0)
     look = (P + hxa * (W * 0.5) + hou.Vector3(0, 6.0, 0)) - eye; look = look.normalized()
     zc = -look; xc = hou.Vector3(0, 1, 0).cross(zc).normalized(); yc = zc.cross(xc)
@@ -467,50 +818,122 @@ if (not a.instance_houses):                          # plain references: the roo
 TOD = {'morning': ((70, 0, 110), 2200, (1.0, 0.86, 0.70), 500, (0.75, 0.82, 1.0)),
        'midday':  ((15, 0, 160), 4000, (1.0, 0.97, 0.92), 550, (0.80, 0.88, 1.0)),   # 900 rendered the sky near-white in Isaac
        'dusk':    ((80, 0, 250), 900,  (1.0, 0.55, 0.30), 250, (0.55, 0.50, 0.70)),
-       'night':   ((60, 0, 300), 0.0,  (0.6, 0.7, 1.0),   25,  (0.25, 0.30, 0.55))}
+       'night':   ((60, 0, 300), 0.0,  (0.6, 0.7, 1.0),   25,  (0.25, 0.30, 0.55)),
+       'fog':     ((65, 0, 120), 700,  (0.92, 0.90, 0.88), 450, (0.82, 0.84, 0.86)),   # SF marine layer: weak low sun, bright grey sky
+       # lighting presets (Karma tests, render/review/lighting): a real sun : sky ratio, long shadows
+       'afternoon': ((58, 0, 200), 3600, (1.0, 0.95, 0.88), 410, (0.80, 0.88, 1.0)),   # clear, sun 32 deg: hard shadows (B toned down)
+       'golden':    ((80, 0, 230), 3300, (1.0, 0.70, 0.45), 250, (0.85, 0.75, 0.70)),  # sun 10 deg, warm, long shadows
+       'overcast':  ((45, 0, 120), 0.0,  (1.0, 1.0, 1.0),   585, (0.84, 0.85, 0.87))}   # no sun: flat bright grey sky
+TOD_SKY = {'fog': 'morning', 'afternoon': 'midday', 'golden': 'dusk', 'overcast': 'morning'}   # which sky image each preset uses
+TOD_KEEP_EL = {'afternoon', 'golden'}           # presets that keep their own sun elevation on a photo sky with a sun in it
+# window glow per preset: rooms are lit by daylight by day (no glow), a few lamps on grey days, lit at dusk / night
+ROOM_GLOW = {'morning': 0.0, 'midday': 0.0, 'afternoon': 0.0, 'golden': 0.5, 'overcast': 0.08, 'fog': 0.45, 'dusk': 0.6, 'night': 1.0}
+# golden hour / fog: only some households have the lights on (per house, stable per seed): fraction of houses lit
+PART_LIT = {'golden': 0.35, 'fog': 0.3}
+import random as _random
+lit_houses = {}                                  # time of day -> sorted lot ids with the room lights on (manifest)
 # gradient sky per time of day (materials/make_skies.py) on the dome: the visible sky AND its light. Each dome keeps the
 # overall strength it was tuned to: intensity x mean sky luminance = the old flat colour's luminance x old intensity
-SKYDIR = os.path.join(HERE, 'materials', 'skies')
+SKYDIR = os.path.join(HERE, 'materials', 'skies' if a.sky == 'gradient' else 'skies_' + a.sky)
+SKYREL = os.path.basename(SKYDIR)
 SKIES = json.load(open(os.path.join(SKYDIR, 'skies.json'))) if os.path.exists(os.path.join(SKYDIR, 'skies.json')) else {}
+if not SKIES and a.sky != 'gradient':
+    sys.exit('no %s/skies.json: run materials/make_%s_skies.py first' % (SKYREL, a.sky))
 if SKIES:
-    if os.path.isdir(os.path.join(SHARED, 'materials', 'skies')): shutil.rmtree(os.path.join(SHARED, 'materials', 'skies'))
-    shutil.copytree(SKYDIR, os.path.join(SHARED, 'materials', 'skies'))
+    if os.path.isdir(os.path.join(SHARED, 'materials', SKYREL)): shutil.rmtree(os.path.join(SHARED, 'materials', SKYREL))
+    shutil.copytree(SKYDIR, os.path.join(SHARED, 'materials', SKYREL))
     dome.CreateTextureFormatAttr(UsdLux.Tokens.latlong)
 lumf = lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+def sun_azimuth(rx, rz):
+    # direction TO the sun of a distant light rotated (rx, 0, rz) (XYZ order; it shines down its -Z), as an azimuth
+    # in the Z-up world (degrees anticlockwise from +X)
+    x = math.sin(math.radians(rx)) * math.sin(math.radians(rz)); y = -math.sin(math.radians(rx)) * math.cos(math.radians(rz))
+    return math.degrees(math.atan2(y, x))
 for name, (rot, si, sc_col, di, dc) in TOD.items():
     vs.AddVariant(name); vs.SetVariantSelection(name)
     with vs.GetVariantEditContext():
+        skn = TOD_SKY.get(name, name)
+        sky = SKIES.get(skn, {})
+        if sky.get('sun_u') is not None:
+            # a photo sky with a (clamped) sun: tilt the sun light to the photo's sun elevation, keep its azimuth, and
+            # turn the dome about Z so the photo's sun glow sits behind it. Latlong u -> azimuth 90 - 360 u (measured
+            # in Karma with the dome turned Y-up -> Z-up, which is how Isaac reads a Z-up stage)
+            if name not in TOD_KEEP_EL: rot = (90.0 - sky['sun_el'], rot[1], rot[2])
+            UsdGeom.XformCommonAPI(dome.GetPrim()).SetRotate(Gf.Vec3f(0, 0, sun_azimuth(rot[0], rot[2]) - (90.0 - 360.0 * sky['sun_u'])))
         UsdGeom.XformCommonAPI(sun.GetPrim()).SetRotate(Gf.Vec3f(*rot))
         sun.CreateIntensityAttr(si); sun.CreateColorAttr(Gf.Vec3f(*sc_col))
-        if name in SKIES:
-            dome.CreateTextureFileAttr(Sdf.AssetPath('../materials/skies/' + SKIES[name]['file']))
-            dome.CreateIntensityAttr(di * lumf(dc) / SKIES[name]['mean_luminance']); dome.CreateColorAttr(Gf.Vec3f(1, 1, 1))
+        if skn in SKIES:
+            dome.CreateTextureFileAttr(Sdf.AssetPath('../materials/%s/%s' % (SKYREL, SKIES[skn]['file'])))
+            dome.CreateIntensityAttr(di * lumf(dc) / SKIES[skn]['mean_luminance']); dome.CreateColorAttr(Gf.Vec3f(1, 1, 1))
         else:
             dome.CreateIntensityAttr(di); dome.CreateColorAttr(Gf.Vec3f(*dc))
         on = {'dusk': 0.6, 'night': 1.0}.get(name, 0.0)                  # artificial lights: dusk and night only
         for L in lamp_lights: L.CreateIntensityAttr(4.0e6 * on)       # Isaac night test: x100 of the first guess reads well
         for L in porch_lights: L.CreateIntensityAttr(9.0e5 * on)
-        g = {'morning': 0.15, 'midday': 0.1, 'dusk': 0.6, 'night': 1.0}[name] * a.room_glow
+        g = ROOM_GLOW[name] * a.room_glow
         for sp in glow_shaders:
-            sc.OverridePrim(sp).CreateAttribute('inputs:' + ROOM_EMISSION, Sdf.ValueTypeNames.Float).Set(g)
+            lot_ = int(sp.split('/house_')[1].split('/')[0])
+            on_ = name not in PART_LIT or _random.Random('%d-%d-%s' % (a.seed, lot_, name)).random() < PART_LIT[name]
+            if name in PART_LIT and on_: lit_houses.setdefault(name, []).append(lot_)
+            sc.OverridePrim(sp).CreateAttribute('inputs:' + ROOM_EMISSION, Sdf.ValueTypeNames.Float).Set(g if on_ else 0.0)
 vs.SetVariantSelection('midday')
 root.Save()
+# scene_fog.usda: the same scene in the 'fog' time of day + RTX distance / height fog (Kit keeps render settings in the
+# opened root layer's customLayerData.renderSettings; fog is a render setting, so it lives in its own entry file)
+FOG = {'rtx:fog:enabled': True, 'rtx:fog:fogColor': Gf.Vec3f(0.78, 0.80, 0.82), 'rtx:fog:fogColorIntensity': 1.0,
+       'rtx:fog:fogStartDist': 15.0, 'rtx:fog:fogEndDist': 220.0, 'rtx:fog:fogDistanceDensity': 1.0,
+       'rtx:fog:fogZup:enabled': True, 'rtx:fog:fogStartHeight': 0.0, 'rtx:fog:fogEndHeight': 400.0, 'rtx:fog:fogHeightDensity': 0.6}
+fl = Sdf.Layer.CreateNew(os.path.join(OUT, 'scene_fog.usda'))
+fl.subLayerPaths.append('scene.usd')
+fl.customLayerData = {'renderSettings': FOG}
+fst = Usd.Stage.Open(fl); fst.SetEditTarget(fst.GetRootLayer())
+fst.OverridePrim('/World').GetVariantSets().GetVariantSet('time_of_day').SetVariantSelection('fog')
+fl.defaultPrim = 'World'
+fl.Save()
 
 # ---------------------------------------------------------------- 4. manifest + checks
 chk = Usd.Stage.Open(scene_path)
 bc = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
 rng = bc.ComputeWorldBound(chk.GetPrimAtPath('/World/content')).ComputeAlignedRange()
 size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs)   # this seed's own files only
-man = {'seed': a.seed, 'houses': len(houses), 'house_variants': len(used), 'security_cameras': len(cams), 'props': nprops,
+man = {'seed': a.seed, 'sky': a.sky, 'houses': len(houses), 'house_variants': len(used), 'security_cameras': len(cams), 'props': nprops,
        'robot_routes': {'file': 'robot_routes.json', 'count': len(routes), 'camera': cam_robot, 'eye_height_m': a.robot_cam_h,
                         'speed_mps': a.robot_speed},
-       'native_instances': sum(1 for p in chk.Traverse() if p.IsInstance()), 'prototypes': len(chk.GetPrototypes()),
+       'native_instances': sum(1 for p in chk.Traverse() if p.IsInstance()), 'prototypes': len(chk.GetPrototypes()), 'tree_prototypes': len(UsdGeom.PointInstancer(chk.GetPrimAtPath('/World/content/trees/instancer')).GetPrototypesRel().GetTargets()) if chk.GetPrimAtPath('/World/content/trees/instancer') else 0,
        'prims_composed': sum(1 for _ in chk.Traverse()), 'materials': 'MDL (MaterialX 1.39.5 --isaac-compat)',
        'street_lamps': len(lamp_lights), 'porch_lights': len(porch_lights),
        'bindings': nb, 'tree_instances': len(rmprims.geometry().points()),
        'bounds_zup': [list(rng.GetMin()), list(rng.GetMax())], 'size_mb': round(size / 1e6, 1),
        'parms': {p.name(): p.eval() for p in ctrl.parms()}, 'entry': 'scene.usd',
        'cameras_overview': '/World/content/cam_overview', 'cameras_security_example': cams[:6],
-       'time_of_day_variants': list(TOD), 'export_seconds': round(time.time() - t0, 1)}
+       'time_of_day_variants': list(TOD), 'room_glow_by_time_of_day': ROOM_GLOW, 'room_lit_houses': lit_houses,
+       'sun_randomization': {'sun': '/World/lights/sun', 'sky': '/World/lights/sky', 'how': 'add the same angle to the Z of '
+                             'xformOp:rotateXYZ on BOTH prims (inside the chosen time_of_day): the sun turns about the vertical '
+                             'and the sky image turns with it, so the photo sun glow stays behind the light. Any 0-360 deg.'}, 'fog_entry': 'scene_fog.usda (time_of_day fog + RTX fog render settings)', 'export_seconds': round(time.time() - t0, 1)}
+# addresses.json: the delivery ground truth (Z-up world, metres): where each address's door, number and doorbell are
+def _wb(path):
+    pr = chk.GetPrimAtPath(path)
+    if not pr or not pr.IsValid(): return None
+    r = bc.ComputeWorldBound(pr).ComputeAlignedRange()
+    return None if r.IsEmpty() else [round(v, 3) for v in (r.GetMin() + r.GetMax()) * 0.5]
+alist = []
+for lot, num, street, hpth, e, U in ADDRESSED:
+    # one entry per unit (flats: 2-3 per building): its door, the number that names it, the bell that rings it
+    bell = next((str(q.GetPath()) for q in Usd.PrimRange(chk.GetPrimAtPath(hpth)) if q.GetName().startswith('doorbell') and q.IsActive()), None)
+    door = next((str(q.GetPath()) for q in chk.GetPrimAtPath(hpth).GetChildren() if q.GetName().startswith('door_')), None)
+    for k in range(U['n']):
+        dp = hpth + '/door_%d' % (300 + k) if U['kind'] == 'doors' else door
+        npth = hpth + '/address/unit_%d' % k if U['kind'] == 'doors' else hpth + '/address'
+        bp = hpth + '/bell_panel/button_%d' % k if U.get('panel') else bell
+        alist.append({'address': '%d %s' % (U['nums'][k], street), 'house_number': U['nums'][k], 'street': street, 'lot_id': lot,
+                      'unit': k + 1, 'units': U['n'], 'entry': U['kind'], 'prim': hpth,
+                      'door': _wb(dp) if dp else None, 'door_prim': dp, 'number': _wb(npth), 'number_prim': npth,
+                      'doorbell': _wb(bp) if bp else None, 'doorbell_prim': bp})
+json.dump({'seed': a.seed, 'frame': 'stage Z-up, metres', 'addresses': sorted(alist, key=lambda d: (d['street'], d['house_number']))},
+          open(os.path.join(OUT, 'addresses.json'), 'w'), indent=1)
+man['addresses'] = {'file': 'addresses.json', 'count': len(alist), 'streets': len({d['street'] for d in alist}), 'kerb_numbers': nkerb,
+                    'kerb_legibility': dict(zip(('crisp', 'worn', 'faded', 'gone'), nkerb_lv)) if WEAR else {}, 'buildings': len(ADDRESSED), 'flats_own_doors': sum(U['kind'] == 'doors' for *_, U in ADDRESSED),
+                    'flats_shared_door': sum(U['kind'] == 'shared' for *_, U in ADDRESSED), 'crowded_block_faces': n_crowded,
+                    'duplicate_numbers': len(alist) - len({d['address'] for d in alist})}
 json.dump(man, open(os.path.join(OUT, 'manifest.json'), 'w'), indent=1)
 print(json.dumps({k: v for k, v in man.items() if k not in ('parms',)}, indent=1))

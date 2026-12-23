@@ -10,7 +10,7 @@ Cooks the house HDA (all menus on Auto) for N seeds = N SHAPES, and each shape i
   bays reach out in front of the facade), i@entry_type, s@file.
 The neighbourhood layout sizes each lot to a library house width, so every house fits its lot exactly.
 """
-import argparse, json, os, random, time
+import argparse, json, os, random, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
 ap.add_argument('--shapes', type=int, default=40)
@@ -24,6 +24,8 @@ t0 = time.time()
 hou.hipFile.load(os.path.join(HERE, 'SanFranciscoHouse_v4_hda.hipnc'), suppress_save_prompt=True, ignore_load_warnings=True)
 g = hou.node('/obj/sf_house_geometry')
 h = g.createNode('sfh::victorian_house', 'library_house')      # in memory only: every parm at its default (Auto)
+sys.path.insert(0, HERE); from stair_kit import FLATS_CHANCE
+h.parm('flats_chance').set(FLATS_CHANCE)                       # some wide entries get 2-3 front doors (flats)
 # relative per-object USD paths (door_300/geo, bay_100/window_201/geo ...): the same rule as usd_structure, rooted at
 # the house itself, so each placed copy nests its labelled objects under its own transform
 rel = g.createNode('attribwrangle', 'library_paths'); rel.setInput(0, h); rel.parm('class').set(1)
@@ -41,6 +43,7 @@ for name in ('W', 'D', 'front_z', 'door_x0', 'door_x1', 'door_y0', 'door_y1', 'd
              'garage_x0', 'garage_x1', 'garage_top'):
     pts.addAttrib(hou.attribType.Point, name, 0.0)
 pts.addAttrib(hou.attribType.Point, 'file', '')
+pts.addAttrib(hou.attribType.Point, 'units', 1)
 
 rows = []
 for s in range(a.shapes):
@@ -56,6 +59,8 @@ for s in range(a.shapes):
     ep = hou.node(h.path() + '/entry_params').geometry()
     door = {k: ep.attribValue(v) for k, v in (('door_x0', 'ox0'), ('door_x1', 'ox1'), ('door_y0', 'oy0'), ('door_y1', 'oy1'),
                                               ('door_rec', 'rec'), ('land_z', 'land_z'))}
+    units = ep.attribValue('units') if ep.findGlobalAttrib('units') else 1      # flats: one door per unit (house-local x spans)
+    uspan = dict(units=units, unit_x0=[round(v, 3) for v in ep.attribValue('unit_x0')], unit_x1=[round(v, 3) for v in ep.attribValue('unit_x1')]) if units > 1 else dict(units=1)
     op = hou.node(h.path() + '/opening_params').geometry()
     gar = {'garage_x0': 0.0, 'garage_x1': 0.0, 'garage_top': 0.0}
     for gp in op.points():
@@ -71,9 +76,9 @@ for s in range(a.shapes):
         pt = pts.createPoint(); pt.setPosition((len(rows) * 12.0, 0, 0))
         rec = dict(proto=len(rows), shape=s, seed=seed, palette=p, entry_type=int(etype), W=round(W, 3), D=round(D, 3),
                    front_z=round(bb.maxvec()[2], 3), file=fname, prims=len(geo.prims()))
-        rec.update({k: round(v, 3) for k, v in door.items()}); rec.update({k: round(v, 3) for k, v in gar.items()})
+        rec.update({k: round(v, 3) for k, v in door.items()}); rec.update({k: round(v, 3) for k, v in gar.items()}); rec.update(uspan)
         for k in ('proto', 'shape', 'seed', 'palette', 'entry_type', 'W', 'D', 'front_z', 'file', 'door_x0', 'door_x1',
-                  'door_y0', 'door_y1', 'door_rec', 'land_z', 'garage_x0', 'garage_x1', 'garage_top'):
+                  'door_y0', 'door_y1', 'door_rec', 'land_z', 'garage_x0', 'garage_x1', 'garage_top', 'units'):
             pt.setAttribValue(k, rec[k])
         rows.append(rec)
     print('shape %2d seed %d  W %.2f  D %.2f  front %.2f  entry %s  (%.0fs)' % (s, seed, W, D, rows[-1]['front_z'], etype, time.time() - t0), flush=True)

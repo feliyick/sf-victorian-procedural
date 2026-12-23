@@ -30,10 +30,13 @@ function float ring_dist(vector p; vector ring[]) {
 
 
 // house library (input 1, optional): one point per variant with f@W and f@front_z (build_house_library.py)
-float libW[], libF[], libD[]; int libN = npoints(1);
+float libW[], libF[], libD[], libGC[]; int libUP[]; int libN = npoints(1);
 for (int i = 0; i < libN && i < 10000; i++) {
     float w0 = point(1, "W", i), f0 = point(1, "front_z", i), d0 = point(1, "D", i);
+    float ga = point(1, "garage_x0", i), gb = point(1, "garage_x1", i);
     append(libW, w0); append(libF, f0); append(libD, d0);
+    append(libGC, gb > ga + 0.5 ? (ga + gb) * 0.5 / max(w0, 0.1) : -1.0);   // garage centre, 0..1 across the facade (-1: none)
+    float ey = point(1, "door_y0", i); append(libUP, ey > 0.3 ? 1 : -1);  // raised entry: garage downhill; ground door: garage uphill
 }
 
 int   seed      = chi("seed");
@@ -155,7 +158,20 @@ for (int g = 0; g < 2; g++) {
                         // pick a library house that fits what's left of the row; the lot is exactly its width
                         float left = BW * 0.5 - x;
                         int start = int(rand(seed * 7919 + lot_id * 31 + 9) * libN);
-                        for (int t = 0; t < libN && t < 200 && proto < 0; t++) { int c2 = (start + t) % libN; if (libW[c2] <= left) proto = c2; }
+                        // on a slope the garage floor sits on the sidewalk. A raised entry wants its garage DOWNHILL (the
+                        // stairs uphill lose steps to the rising sidewalk instead of floating); a ground-level door wants
+                        // its garage UPHILL (the door downhill gets a step or two up). Prefer variants built that way.
+                        vector hxl = normalize(cross({0, 1, 0}, front)), fg = c + u * (x + 3.5) + front * BD * 0.5;
+                        float grade = (nb_height(fg.x + hxl.x * 2, fg.z + hxl.z * 2, hx, hz, hh, hr, tilt_x, tilt_z)
+                                     - nb_height(fg.x - hxl.x * 2, fg.z - hxl.z * 2, hx, hz, hh, hr, tilt_x, tilt_z)) / 4.0;
+                        for (int pass = 0; pass < 2 && proto < 0; pass++)
+                            for (int t = 0; t < libN && t < 200 && proto < 0; t++) {
+                                int c2 = (start + t) % libN;
+                                if (libW[c2] > left) continue;
+                                if (pass == 0 && abs(grade) > 0.03 && libGC[c2] >= 0 && (libGC[c2] - 0.5) * grade * libUP[c2] > 0) continue;   // garage on the wrong side
+                                if (pass == 0 && abs(grade) > 0.12 && libUP[c2] < 0) continue;   // steep: raised entries (their stairs absorb it)
+                                proto = c2;
+                            }
                         if (proto < 0) break;                          // nothing fits: the rest of the row is a side garden
                         w = libW[proto];
                     } else if (BW * 0.5 - (x + w) < lot_min * 0.7) w = BW * 0.5 - x;   // no library: last lot takes the remainder

@@ -100,7 +100,7 @@ for (int j = 0; j < n - 1; j++) for (int i = 0; i < n - 1; i++) {
     int city = dist < CR && slope < 0.22;
     int pr = addprim(0, "poly", a, b, c, d);
     vector col = city ? {0.42, 0.42, 0.41} : lerp({0.36, 0.44, 0.22}, {0.52, 0.47, 0.32}, clamp(slope * 2.5, 0, 1));
-    tagp(pr, "bd_terrain", city ? "asphalt" : "plant", haze(col, dist), 0);
+    tagp(pr, "bd_terrain", city ? "asphalt" : "plant", haze(col, dist), 34);   // terrain: own id (0 = unlabelled)
 }
 
 // ---------------- the city: grid A blocks, two rows of row houses each ----------------
@@ -109,11 +109,47 @@ vector U = set(cos(ga), 0, sin(ga)), V = set(-sin(ga), 0, cos(ga));
 float pu = BW + SW, pv = BD + SW;
 vector pal[] = array({0.74, 0.66, 0.54}, {0.52, 0.60, 0.70}, {0.78, 0.72, 0.48}, {0.56, 0.66, 0.52}, {0.72, 0.54, 0.56},
                      {0.84, 0.82, 0.78}, {0.44, 0.50, 0.62}, {0.66, 0.54, 0.44});   // mid-tones: pastels read as white in Isaac
-int nb = int(CR / min(pu, pv)) + 1, nbox = 0;
+int nb = int(CR / min(pu, pv)) + 1, nbox = 0, nhouse = 0;
+// near the map (block centre < lod_r): rows of our own houses, simplified (lod_kit.py; spare parms lod_w / lod_fz / lod_d =
+// width, facade z and depth per design), as points the export instances (group bd_house_pts, i@lod, orient). Boxes beyond.
+string lws[] = split(chs("lod_w")), lfs[] = split(chs("lod_fz")), lds[] = split(chs("lod_d"));
+int NL = len(lws); float LW[], LF[], LD[];
+for (int k = 0; k < NL; k++) { append(LW, atof(lws[k])); append(LF, atof(lfs[k])); append(LD, atof(lds[k])); }
+float LODR = NL > 0 ? chf("lod_r") : 0.0;
 for (int bj = -nb; bj <= nb; bj++) for (int bi = -nb; bi <= nb; bi++) {
     vector c = U * (bi * pu + 37.0) + V * (bj * pv + 11.0);
     float dist = length(c);
     if (dist > CR || outside(c.x, c.z, S) < max(BW, BD) * 0.6 + 30) continue;
+    if (dist < LODR) {
+        for (int side = -1; side <= 1; side += 2) {
+            vector za = V * side, xa = normalize(cross({0, 1, 0}, za));
+            vector front = c + za * (BD * 0.5 - 1.0);                         // facade line, 1 m back from the block edge
+            float u = -BW * 0.5 + 1.0;
+            for (int k = 0; k < 60 && u < BW * 0.5 - 4; k++) {
+                int s = SEED * 100003 + bi * 7919 + bj * 104729 + side * 31 + k;
+                int L = int(rand(s + 0.1) * NL) % NL;
+                float W = LW[L];
+                if (u + W > BW * 0.5 - 1.0) break;
+                vector fc = front + U * (u + W * 0.5);                        // facade centre
+                float base = 1e9;
+                for (int q = 0; q < 4; q++) {
+                    vector p = fc + U * ((q % 2 ? 0.5 : -0.5) * W) - za * ((q / 2) * LD[L]);
+                    base = min(base, bd_h(p.x, p.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr));
+                }
+                float e = 6.0;
+                float slope = abs(bd_h(fc.x + e, fc.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr) - bd_h(fc.x - e, fc.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr)) / (2 * e);
+                if (slope < 0.22 && rand(s + 0.75) > 0.06) {
+                    vector o = fc - xa * (W * 0.5) - za * LF[L];                  // the design's origin (x 0..W, facade at front_z)
+                    int hp = addpoint(0, set(o.x, base - 0.05, o.z));
+                    setpointgroup(0, "bd_house_pts", hp, 1); setpointattrib(0, "lod", hp, L);
+                    setpointattrib(0, "orient", hp, quaternion(set(xa, {0, 1, 0}, za)));
+                    nhouse++;
+                }
+                u += W + (rand(s + 0.3) < 0.2 ? rand(s + 0.4) * 1.2 : 0.0);   // mostly wall to wall, the odd side gap
+            }
+        }
+        continue;
+    }
     for (int side = -1; side <= 1; side += 2) {
         vector rowc = c + V * (side * (BD * 0.5 - 7.0));
         float u = -BW * 0.5;
@@ -183,3 +219,4 @@ for (int i = 1; i < len(fh); i++) if (fh[i] > fh[top]) top = i;
     }
 }
 setdetailattrib(0, "backdrop_boxes", nbox);
+setdetailattrib(0, "backdrop_houses", nhouse);

@@ -1,0 +1,163 @@
+// =====================================================================
+// tree_build  —  Attribute Wrangle, Run Over: Detail (no inputs)
+// One procedural tree at the origin: trunk + branches (tapered tubes) + individual leaves.
+// Base of the trunk at y = 0, up +y. Built by tree_kit.py into library/trees/ (one file per preset).
+//
+// Controls (spare parms):
+//   seed          variation
+//   height        total height (m)
+//   crown_w       crown diameter (m)
+//   clear_h       clear trunk height: no branch or leaf below this (street trees: >= 2.4 m over the sidewalk)
+//   shape         0 round, 1 vase (narrow at the bottom, wide on top), 2 columnar, 3 spreading (wide, low dome)
+//   levels        branching levels (3..6); more = finer twigs
+//   leaf_density  leaves per metre of twig (x60); 0 = bare
+//   leaf_size     leaf length (m)
+//   leaf_col      leaf colour (sRGB)
+//   leaf_var      per-leaf colour variation (0..1)
+//   autumn        share of leaves turned yellow / orange / red (0..1)
+//   bark_col      bark colour (sRGB)
+// Writes prims with s@material ("bark" / "leaf"), v@Cd (linear), i@semantic_id 13; group "leaves" / "branches".
+// =====================================================================
+
+// crown envelope: horizontal radius allowed at height y (0 outside the crown's height band)
+function float crown_r(float y, H, clear, W; int shape) {
+    float t = (y - clear) / max(H - clear, 0.1);
+    if (t < -0.05 || t > 1.0) return 0.0;
+    t = clamp(t, 0.0, 1.0);
+    float r;
+    if (shape == 1)      r = sqrt(max(0.0, 1.0 - pow(2.0 * t - 1.0, 2.0))) * (0.35 + 0.65 * t);        // vase
+    else if (shape == 2) r = pow(max(0.0, 1.0 - pow(2.0 * t - 1.0, 2.0)), 0.35);                     // columnar (full sides)
+    else if (shape == 3) r = sqrt(max(0.0, 1.0 - pow((t - 0.35) / (t < 0.35 ? 0.35 : 0.65), 2.0)));  // spreading
+    else                 r = pow(max(0.0, 1.0 - pow(2.0 * t - 1.0, 2.0)), 0.6);                      // round
+    return W * 0.5 * max(r, 0.04);
+}
+function int inside(vector p; float H, clear, W; int shape; float slack) {
+    return length(set(p.x, 0, p.z)) <= crown_r(p.y, H, clear, W, shape) * slack && p.y <= H * slack;
+}
+function vector perp(vector d) {
+    vector a = abs(d.y) < 0.9 ? set(0, 1, 0) : set(1, 0, 0);
+    return normalize(cross(d, a));
+}
+// tapered tube from a to b; ring orientation from the segment direction
+function void tube(vector a, b; float ra, rb; int sides; vector cd) {
+    vector d = normalize(b - a), u = perp(d), v = cross(d, u);
+    int r0[], r1[];
+    for (int k = 0; k < sides; k++) {
+        float ang = 2.0 * M_PI * k / sides;
+        vector o = u * cos(ang) + v * sin(ang);
+        append(r0, addpoint(0, a + o * ra));
+        append(r1, addpoint(0, b + o * rb));
+    }
+    for (int k = 0; k < sides; k++) {
+        int k1 = (k + 1) % sides;
+        int pr = addprim(0, "poly", r0[k], r0[k1], r1[k1], r1[k]);
+        setprimattrib(0, "material", pr, "bark"); setprimattrib(0, "Cd", pr, cd);
+        setprimgroup(0, "branches", pr, 1); setprimattrib(0, "semantic_id", pr, 13);
+    }
+}
+// one leaf: a pointed blade folded a little along its midrib (two triangles), stalk end at c
+function void leaf(vector c, nrm, along; float s; vector cd) {
+    vector ax = normalize(along - nrm * dot(along, nrm)), sd = normalize(cross(nrm, ax));
+    vector tip = c + ax * s, mid = c + ax * (s * 0.45);
+    vector l = mid + sd * (s * 0.28) + nrm * (s * 0.08), r = mid - sd * (s * 0.28) + nrm * (s * 0.08);
+    int pc = addpoint(0, c), pt = addpoint(0, tip), pl = addpoint(0, l), pr = addpoint(0, r);
+    int f0 = addprim(0, "poly", pc, pl, pt), f1 = addprim(0, "poly", pc, pt, pr);
+    int fs[] = array(f0, f1);
+    foreach (int f; fs) {
+        setprimattrib(0, "material", f, "leaf"); setprimattrib(0, "Cd", f, cd); setprimgroup(0, "leaves", f, 1);
+        setprimattrib(0, "semantic_id", f, 13);
+    }
+}
+
+function float R(int seed, s) { return rand(seed * 7919 + s * 131 + 17); }
+function vector R3(int seed, s) { return set(R(seed, s), R(seed, s + 1), R(seed, s + 2)) - 0.5; }
+
+int SEED = chi("seed"), SHAPE = clamp(chi("shape"), 0, 3), LEVELS = clamp(chi("levels"), 3, 6);
+float H = chf("height"), W = chf("crown_w"), CLEAR = min(chf("clear_h"), H * 0.6);
+float DENS = chf("leaf_density"), LS = chf("leaf_size"), LVAR = chf("leaf_var"), AUT = chf("autumn");
+vector LCOL = chv("leaf_col"), BCOL = pow(chv("bark_col"), 2.2);
+
+//                     round  vase  columnar  spreading
+float SPREAD1[] = array(62.0, 32.0, 60.0, 58.0);         // first branches off the trunk (deg from the trunk)
+float SPREAD[]  = array(50.0, 34.0, 22.0, 58.0);         // deeper branches
+float TROP[]    = array(0.10, 0.35, 0.30, 0.12);        // pull toward +y (negative = droop)
+float TFRAC[]   = array(0.30, 0.08, 0.80, 0.12);         // trunk length into the crown (share of crown height)
+vector AUTC[] = array({0.86, 0.66, 0.14}, {0.88, 0.42, 0.10}, {0.70, 0.17, 0.08}, {0.60, 0.50, 0.12});
+
+float r0 = 0.011 * H + 0.04;
+vector SP[], SD[]; float SL[], SR[]; int SDEP[];
+vector lean = normalize(set(R(SEED, 1) - 0.5, 10.0, R(SEED, 2) - 0.5));
+append(SP, {0, 0, 0}); append(SD, lean); append(SL, CLEAR + (H - CLEAR) * TFRAC[SHAPE]); append(SR, r0); append(SDEP, 0);
+
+for (int i = 0; i < len(SP) && i < 8000; i++) {
+    vector p = SP[i], d = SD[i];
+    float L = SL[i], r = SR[i];
+    int dep = SDEP[i];
+    // the segment, bent a little: np pieces with jitter + tropism
+    int np = dep < 2 ? 3 : 2;
+    vector pts[]; append(pts, p);
+    vector q = p, dd = d;
+    for (int k = 0; k < np; k++) {
+        if (k > 0 || dep > 0) dd = normalize(dd + R3(SEED, i * 17 + k * 3 + 100) * (dep == 0 ? 0.12 : 0.4) + set(0, TROP[SHAPE] * 0.25, 0));
+        q += dd * (L / np);
+        append(pts, q);
+    }
+    int last = dep >= LEVELS - 1;
+    float rend = r * (last ? 0.3 : 0.75);
+    int sides = r > 0.09 ? 8 : (r > 0.03 ? 5 : 3);
+    vector bc = BCOL * (0.9 + 0.2 * R(SEED, i * 7 + 5));
+    for (int k = 0; k < np; k++) {
+        float ra = lerp(r, rend, float(k) / np), rb = lerp(r, rend, float(k + 1) / np);
+        if (k == 0 && dep == 0) ra *= 1.35;                  // root flare
+        tube(pts[k], pts[k + 1], ra, rb, sides, bc);
+    }
+    // children
+    if (!last) {
+        int nc = dep == 0 ? (SHAPE == 2 ? 18 : 4 + int(R(SEED, i * 5 + 3) * 2.0)) : (R(SEED, i * 5 + 7) < 0.4 ? 3 : 4);
+        float phi0 = R(SEED, i * 5 + 9) * 2.0 * M_PI;
+        for (int c = 0; c < nc; c++) {
+            int leader = c == nc - 1;
+            float t = (dep == 0 && SHAPE == 2) ? fit01(float(c) / max(nc - 1, 1), 0.08, 1.0)
+                    : (leader ? 1.0 : fit01(R(SEED, i * 31 + c), dep == 0 ? 0.75 : 0.45, 1.0));
+            float ft = t * np; int sg = min(int(ft), np - 1);
+            vector base = lerp(pts[sg], pts[sg + 1], ft - sg);
+            vector sd = normalize(pts[sg + 1] - pts[sg]);
+            float ang = radians((dep == 0 ? SPREAD1[SHAPE] : SPREAD[SHAPE]) * (0.7 + 0.6 * R(SEED, i * 31 + c + 50)));
+            if (leader && dep > 0) ang *= 0.35;               // the leader carries on nearly straight
+            if (leader && dep == 0 && SHAPE == 2) ang = radians(8.0);
+            vector u = perp(sd), v = cross(sd, u);
+            float phi = phi0 + c * radians(137.5);
+            vector cdir = normalize(sd * cos(ang) + (u * cos(phi) + v * sin(phi)) * sin(ang));
+            cdir = normalize(cdir + set(0, TROP[SHAPE] * (dep == 0 ? 0.5 : 1.0), 0));
+            float cl = dep == 0 ? (SHAPE == 2 ? max(crown_r(base.y, H, CLEAR, W, SHAPE) * 1.1, 0.4) : (H - CLEAR) * (SHAPE == 3 ? 0.5 : 0.42))
+                     : L * fit01(R(SEED, i * 31 + c + 80), 0.55, 0.75);
+            for (int s2 = 0; s2 < 10 && !inside(base + cdir * cl, H, CLEAR, W, SHAPE, 1.0); s2++) cl *= 0.8;
+            if (cl < 0.12 || base.y < CLEAR * 0.95) continue;
+            append(SP, base); append(SD, cdir); append(SL, cl);
+            append(SR, lerp(r, rend, t) * (leader && dep > 0 ? 0.78 : 0.5)); append(SDEP, dep + 1);
+        }
+    }
+    // leaves on the outer two levels
+    if (dep >= LEVELS - 3 && DENS > 0) {
+        int nl = int(DENS * 60.0 * L * (last ? 1.0 : (dep == LEVELS - 2 ? 0.8 : 0.3)) + 0.5);
+        for (int k = 0; k < nl && k < 600; k++) {
+            int s0 = i * 4001 + k * 11;
+            float t = fit01(R(SEED, s0), 0.15, 1.0);
+            float ft = t * np; int sg = min(int(ft), np - 1);
+            vector c0 = lerp(pts[sg], pts[sg + 1], ft - sg) + R3(SEED, s0 + 1) * (LS * 3.0 + 0.3);
+            if (c0.y < CLEAR || !inside(c0, H, CLEAR, W, SHAPE, 1.08)) continue;
+            vector out = normalize(set(c0.x, 0, c0.z) + set(0, 0.5, 0));
+            vector nrm = normalize(out * 0.7 + normalize(R3(SEED, s0 + 4)) * 0.9 + set(0, 0.6, 0));
+            vector along = normalize(normalize(R3(SEED, s0 + 7)) + set(0, -0.35, 0));
+            float s = LS * (0.75 + 0.5 * R(SEED, s0 + 10));
+            vector col = LCOL * (1.0 + LVAR * (R(SEED, s0 + 11) - 0.5));                   // brightness
+            col = lerp(col, LCOL * {1.12, 1.08, 0.75}, LVAR * R(SEED, s0 + 12));            // and a little hue (yellower)
+            if (R(SEED, s0 + 13) < AUT) col = lerp(AUTC[int(R(SEED, s0 + 14) * 3.99)], col, 0.15);
+            for (int b = 0; b < 5; b++) {                                       // a spray of 5 leaves round one stalk (full, clumped crowns)
+                vector al = normalize(along + normalize(R3(SEED, s0 + 20 + b * 3)) * 0.8);
+                vector nb = normalize(nrm + R3(SEED, s0 + 30 + b * 3) * 0.5);
+                leaf(c0 + al * (s * 0.15), nb, al, s * (0.85 + 0.3 * R(SEED, s0 + 40 + b)), pow(clamp(col * (0.94 + 0.12 * R(SEED, s0 + 50 + b)), 0.0, 1.0), 2.2));
+            }
+        }
+    }
+}

@@ -7,26 +7,159 @@
 //   i@proto, s@file, i@lot_id, f@W, f@setback
 // =====================================================================
 #include "nb_lib.h"
+// front stairs (raised entry) for a given Street Drop: where the foot lands (house-local z; the HDA's stair layout:
+// risers = round(climb / riser), treads = risers - 1, from the landing's front edge)
+function float st_footz(float drop, climb0, rh, land_d, tread) {
+    int n = max(1, int(rint((climb0 + drop) / max(rh, 0.05))));
+    return land_d + (n - 1) * tread;
+}
+// sidewalk height (ground + kerb) under the stair foot at house-local z: the highest of 3 samples across the stair
+function float st_sw(vector L0, hxa, f; float ex0, ex1, z, sb, KH; float hx[], hz[], hh[], hr[]; float tx, tz) {
+    float y = -1e9;
+    for (int i = 0; i <= 2; i++) { vector Q = L0 + hxa * lerp(ex0, ex1, i / 2.0) + f * (z - sb); y = max(y, nb_height(Q.x, Q.z, hx, hz, hh, hr, tx, tz) + KH); }
+    return y;
+}
+// corner lots: is house-local point Q inside another house's footprint (x 0..W, z -D..0, plus 0.3 m)?
+function int nb_covered(vector Q; int self; vector CP[], CX[], CF[]; float CW[], CD[]) {
+    for (int j = 0; j < len(CP); j++) {
+        if (j == self) continue;
+        vector d = Q - CP[j];
+        float u = dot(d, CX[j]), v = dot(d, CF[j]);
+        if (u > -0.3 && u < CW[j] + 0.3 && v > -CD[j] - 0.3 && v < 0.5) return 1;
+    }
+    return 0;
+}
 float hx[] = detail(0, "hill_x"), hz[] = detail(0, "hill_z"), hh[] = detail(0, "hill_h"), hr[] = detail(0, "hill_r");
 float tx = detail(0, "tilt_x"), tz = detail(0, "tilt_z");
+// every house's footprint first, so each house can tell whether a neighbour covers its side walls (corner lots)
+vector CP[], CX[], CF[]; float CW[], CD[];
+for (int cpr = 0; cpr < nprimitives(0); cpr++) {
+    if (!inprimgroup(0, "lots", cpr)) continue;
+    int cproto = prim(0, "proto", cpr);
+    if (cproto < 0) continue;
+    vector cf = prim(0, "front", cpr), cfm = prim(0, "front_mid", cpr);
+    float cw = point(1, "W", cproto);
+    vector chx = normalize(cross({0, 1, 0}, cf));
+    append(CP, cfm - chx * cw * 0.5 - cf * prim(0, "setback", cpr)); append(CX, chx); append(CF, cf);
+    float cd = point(1, "D", cproto);
+    append(CW, cw); append(CD, cd);
+}
+int ci = -1;
 for (int pr = 0; pr < nprimitives(0); pr++) {
     if (!inprimgroup(0, "lots", pr)) continue;
     int proto = prim(0, "proto", pr);
     if (proto < 0) continue;
+    ci++;
     vector f = prim(0, "front", pr), fm = prim(0, "front_mid", pr);
     float W = point(1, "W", proto), sb = prim(0, "setback", pr);
     vector up = {0, 1, 0};
     vector hxa = normalize(cross(up, f));                 // house x axis (x = y cross z)
     vector P = fm - hxa * W * 0.5 - f * sb;
-    P.y = nb_height(fm.x - f.x * sb, fm.z - f.z * sb, hx, hz, hh, hr, tx, tz);
+    // house base (its garage floor / ground floor level, y = 0 in the library house), the way SF builds on a hill:
+    // the house is level; the garage floor meets the sidewalk; the front stairs may lose their bottom steps to a
+    // rising sidewalk (never the door); a raised entry with no garage lands on the sidewalk exactly; a ground-level
+    // door never sits below the sidewalk. Whatever stays above the sidewalk gets a base wall / extra steps (street_dress).
+    int xsteps = 0; float xrise = 0, xtop = 0, xz0 = 0, xx0 = 0, xx1 = 0;
+    int stair_cm = 0, use_ns = 0, graded = 0, gl_dm = 0, gr_dm = 0;
+    string cspec = "";                                   // corner sides, e.g. "R+02+05" (see below)
+    {
+        float KH = chf("kerb_h");
+        vector L0 = fm - hxa * W * 0.5;                                  // lot front line (sidewalk inner edge), u = 0
+        float gx0 = point(1, "garage_x0", proto), gx1 = point(1, "garage_x1", proto);
+        float ex0 = point(1, "door_x0", proto), ex1 = point(1, "door_x1", proto), ey0 = point(1, "door_y0", proto);
+        float fz = point(1, "front_z", proto);
+        int raised = ey0 > 0.3, garage = gx1 > gx0 + 0.5;
+        float ez = raised ? fz - sb : 0.0;                               // stair foot / door, measured from the lot front
+        float entry = -1e9;                                              // sidewalk under the entry (highest of 3 samples)
+        for (int i = 0; i <= 2; i++) {
+            vector Q = L0 + hxa * lerp(ex0, ex1, i / 2.0) + f * ez;
+            entry = max(entry, nb_height(Q.x, Q.z, hx, hz, hh, hr, tx, tz) + KH);
+        }
+        float need = raised ? (garage ? entry - (ey0 - 0.18) : entry) : entry - ey0;   // lowest base the entry allows
+        float base = need;
+        if (garage) {
+            vector G = L0 + hxa * ((gx0 + gx1) * 0.5);
+            float gsw = nb_height(G.x, G.z, hx, hz, hh, hr, tx, tz) + KH;
+            base = max(gsw, need);
+            // ground-level door well below the garage: at most 4 steps (0.76 m) up to it; the garage may then sit up to
+            // 0.25 m below the sidewalk (its apron ramps down a little) before the door gets taller steps
+            if (!raised) base = max(need, max(gsw - 0.25, min(gsw, entry - ey0 + 0.76)));
+        }
+        // raised entry with a library stair split (stair_kit.py --prep): the stairs are rebuilt for this lot. The garage
+        // floor stays on the sidewalk; the stairs get the Street Drop that lands their foot on the sidewalk (5 cm steps,
+        // the house nudged <= 2.5 cm to make it exact), kept to >= 0.3 m of climb and >= 1 m of sidewalk clear in front.
+        string fns = point(1, "file_ns", proto);
+        float c0 = point(1, "stair_climb", proto), rh = point(1, "stair_riser_h", proto);
+        float ld = point(1, "stair_land_d", proto), tr = point(1, "stair_tread", proto);
+        if (raised && fns != "" && rh > 0.05) {
+            float SWK = chf("sidewalk_w");
+            float b0 = garage ? base : st_sw(L0, hxa, f, ex0, ex1, st_footz(0, c0, rh, ld, tr), sb, KH, hx, hz, hh, hr, tx, tz);
+            if (garage) { vector G = L0 + hxa * ((gx0 + gx1) * 0.5); b0 = nb_height(G.x, G.z, hx, hz, hh, hr, tx, tz) + KH; }
+            float drop = 0;
+            for (int it = 0; it < 4; it++) drop = b0 - st_sw(L0, hxa, f, ex0, ex1, st_footz(drop, c0, rh, ld, tr), sb, KH, hx, hz, hh, hr, tx, tz);
+            int nmax = max(2, int(floor((sb + SWK - 1.0 - ld) / max(tr, 0.2))) + 1);
+            float dmin = 0.3 - c0, dmax = nmax * rh - c0;
+            float dq = clamp(rint(drop * 20.0) / 20.0, ceil(dmin * 20.0) / 20.0, floor(dmax * 20.0) / 20.0);
+            base = st_sw(L0, hxa, f, ex0, ex1, st_footz(dq, c0, rh, ld, tr), sb, KH, hx, hz, hh, hr, tx, tz) + dq;
+            stair_cm = int(rint(dq * 100.0)); use_ns = 1; entry = base;    // the stairs land: no extra steps
+        }
+        P.y = base;
+        // Grade Line: the paving's height above the base at both ends of the facade. If it would bury a ground-floor
+        // window (sill < line + 0.3 m), the lot gets a graded house (HDA grade_l / grade_r, stair_kit.py: those windows
+        // become solid wall), in 0.1 m steps rounded up so the line is never under-estimated.
+        {
+            vector A = L0 - f * sb, B = L0 + hxa * W - f * sb;
+            float gl = nb_height(A.x, A.z, hx, hz, hh, hr, tx, tz) + KH - base, gr = nb_height(B.x, B.z, hx, hz, hh, hr, tx, tz) + KH - base;
+            if (max(gl, gr) + 0.3 > point(1, "low_sill", proto)) {
+                graded = 1; gl_dm = clamp(int(ceil(gl * 10.0)), -30, 40); gr_dm = clamp(int(ceil(gr * 10.0)), -30, 40);
+            }
+        }
+        // Corner lots (Corner Sides on): a side wall no neighbour covers (3 probes 0.6 m out, along its depth) gets
+        // windows and maybe a bay (HDA Facade = Side, combined by stair_kit.py), with its own Grade Line: the ground
+        // 0.3 m out at both ends of that wall, in the side facade's order (Right: front corner first; Left: back first).
+        if (chi("corner_sides")) {
+            float Dh = point(1, "D", proto);
+            for (int sd = 0; sd < 2 && Dh > 6.0; sd++) {
+                float xo = sd ? W + 0.6 : -0.6;
+                int clear = 1;
+                for (int k = 0; k < 3 && clear; k++)
+                    if (nb_covered(P + hxa * xo - f * (Dh * (0.15 + 0.35 * k)), ci, CP, CX, CF, CW, CD)) clear = 0;
+                if (!clear) continue;
+                float xs = sd ? W + 0.3 : -0.3;
+                vector Qf = P + hxa * xs - f * 0.3, Qb = P + hxa * xs - f * (Dh - 0.3);
+                float hf = nb_height(Qf.x, Qf.z, hx, hz, hh, hr, tx, tz) + KH - base, hb = nb_height(Qb.x, Qb.z, hx, hz, hh, hr, tx, tz) + KH - base;
+                int a = clamp(int(ceil((sd ? hf : hb) * 10.0)), -30, 40), b = clamp(int(ceil((sd ? hb : hf) * 10.0)), -30, 40);
+                cspec += sprintf("%s%s%02d%s%02d", sd ? "R" : "L", a < 0 ? "-" : "+", abs(a), b < 0 ? "-" : "+", abs(b));
+            }
+        }
+        // extra steps where the entry still stands above the sidewalk: a landing level with the stoop base (raised)
+        // or the threshold (ground-level door), then even risers (<= 0.19 m, at most 3 steps) down to the sidewalk
+        float top = raised ? base : base + ey0, rise = top - entry;
+        int n = rise > 0.04 ? min(raised ? 3 : 4, int(ceil(rise / 0.19))) : 0;
+        xsteps = n; xrise = max(rise, 0.0); xtop = top;
+        xz0 = raised ? fz : 0.0; xx0 = raised ? ex0 : ex0 - 0.15; xx1 = raised ? ex1 : ex1 + 0.15;
+    }
     int pt = addpoint(0, P);
     setpointattrib(0, "orient", pt, quaternion(set(hxa, up, f)));
     setpointattrib(0, "proto", pt, proto);
     string fname = point(1, "file", proto);
     int lot = prim(0, "lot_id", pr);
+    int lseed = point(1, "seed", proto), lpal = point(1, "palette", proto);
+    string sfile = "";
+    if (use_ns) { fname = point(1, "file_ns", proto); sfile = sprintf("stairs_s%d_p%d_d%s%03d.bgeo.sc", lseed, lpal, stair_cm < 0 ? "-" : "+", abs(stair_cm)); }
+    if (graded || cspec != "") {
+        string gtag = graded ? sprintf("_g%s%02d%s%02d", gl_dm < 0 ? "-" : "+", abs(gl_dm), gr_dm < 0 ? "-" : "+", abs(gr_dm)) : "";
+        fname = sprintf("../graded/house_s%d_p%d%s%s%s%s.bgeo.sc", lseed, lpal, gtag, cspec != "" ? "_c" : "", cspec, use_ns ? "_ns" : "");
+    }
+    setpointattrib(0, "graded", pt, graded); setpointattrib(0, "corner_spec", pt, cspec);
+    setpointattrib(0, "grade_l_dm", pt, gl_dm); setpointattrib(0, "grade_r_dm", pt, gr_dm); setpointattrib(0, "graded_ns", pt, use_ns);
     setpointattrib(0, "file", pt, fname);
+    setpointattrib(0, "stair_file", pt, sfile); setpointattrib(0, "stair_drop_cm", pt, stair_cm);
+    setpointattrib(0, "lib_seed", pt, lseed); setpointattrib(0, "lib_palette", pt, lpal);
     setpointattrib(0, "lot_id", pt, lot);
     setpointattrib(0, "W", pt, W); setpointattrib(0, "setback", pt, sb);
+    setpointattrib(0, "xsteps", pt, xsteps); setpointattrib(0, "xrise", pt, xrise); setpointattrib(0, "xtop", pt, xtop);
+    setpointattrib(0, "xz0", pt, xz0); setpointattrib(0, "xx0", pt, xx0); setpointattrib(0, "xx1", pt, xx1);
     // ---------- 3 security cameras per house, each AIMED AT A TARGET (works for raised entries and any slope) ----------
     // house-local mount points: x along the facade, y up (from the house base P.y), z out of the facade.
     // Targets are world points at person height on the sidewalk (lot front = sidewalk inner edge; sidewalk centre = fm + f*SWK/2):

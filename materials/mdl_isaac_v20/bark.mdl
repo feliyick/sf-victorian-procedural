@@ -1,0 +1,385 @@
+mdl 1.10;
+
+import ::df::*;
+import ::base::*;
+import ::math::*;
+import ::state::*;
+import ::anno::*;
+import ::tex::*;
+using ::materialx::core import *;
+using ::materialx::sampling import *;
+using ::materialx::stdlib_1_10 import *;
+using ::materialx::pbrlib_1_10 import *;
+
+color NG_convert_float_color3
+(
+    float in1 = 0.000000
+)
+{
+    color combine_out = color( in1,in1,in1 );
+    return combine_out;
+}
+
+material NG_standard_surface_surfaceshader_100
+(
+    float base = 0.800000,
+    color base_color = color(1.000000, 1.000000, 1.000000),
+    float diffuse_roughness = 0.000000,
+    float metalness = 0.000000,
+    float specular = 1.000000,
+    color specular_color = color(1.000000, 1.000000, 1.000000),
+    float specular_roughness = 0.200000,
+    float specular_IOR = 1.500000,
+    float specular_anisotropy = 0.000000,
+    float specular_rotation = 0.000000,
+    float transmission = 0.000000,
+    color transmission_color = color(1.000000, 1.000000, 1.000000),
+    float transmission_depth = 0.000000
+    [[
+        anno::unused()
+    ]],
+    color transmission_scatter = color(0.000000, 0.000000, 0.000000)
+    [[
+        anno::unused()
+    ]],
+    float transmission_scatter_anisotropy = 0.000000
+    [[
+        anno::unused()
+    ]],
+    float transmission_dispersion = 0.000000
+    [[
+        anno::unused()
+    ]],
+    float transmission_extra_roughness = 0.000000,
+    float subsurface = 0.000000,
+    color subsurface_color = color(1.000000, 1.000000, 1.000000),
+    color subsurface_radius = color(1.000000, 1.000000, 1.000000),
+    float subsurface_scale = 1.000000,
+    float subsurface_anisotropy = 0.000000,
+    float sheen = 0.000000,
+    color sheen_color = color(1.000000, 1.000000, 1.000000),
+    float sheen_roughness = 0.300000,
+    float coat = 0.000000,
+    color coat_color = color(1.000000, 1.000000, 1.000000),
+    float coat_roughness = 0.100000,
+    float coat_anisotropy = 0.000000,
+    float coat_rotation = 0.000000,
+    float coat_IOR = 1.500000,
+    float3 coat_normal = state::transform_normal(state::coordinate_internal, state::coordinate_world, state::normal()),
+    float coat_affect_color = 0.000000,
+    float coat_affect_roughness = 0.000000,
+    float thin_film_thickness = 0.000000,
+    float thin_film_IOR = 1.500000,
+    float emission = 0.000000,
+    color emission_color = color(1.000000, 1.000000, 1.000000),
+    color opacity = color(1.000000, 1.000000, 1.000000),
+    bool thin_walled = false,
+    float3 normal = state::transform_normal(state::coordinate_internal, state::coordinate_world, state::normal()),
+    float3 tangent = state::transform_vector(state::coordinate_internal, state::coordinate_world, state::texture_tangent_u(0))
+)
+ = let
+{
+    float2 coat_roughness_vector_out = materialx::pbrlib_1_10::mx_roughness_anisotropy(mxp_roughness:coat_roughness, mxp_anisotropy:coat_anisotropy);
+    float coat_tangent_rotate_degree_out = coat_rotation * 360.000000;
+    color metal_reflectivity_out = base_color * base;
+    color metal_edgecolor_out = specular_color * specular;
+    float coat_affect_roughness_multiply1_out = coat_affect_roughness * coat;
+    float tangent_rotate_degree_out = specular_rotation * 360.000000;
+    float transmission_roughness_add_out = specular_roughness + transmission_extra_roughness;
+    color subsurface_color_nonnegative_out = math::max(subsurface_color, 0.000000);
+    float coat_clamped_out = math::clamp(coat, 0.000000, 1.000000);
+    color subsurface_radius_scaled_out = subsurface_radius * subsurface_scale;
+    float subsurface_selector_out = float(thin_walled);
+    color base_color_nonnegative_out = math::max(base_color, 0.000000);
+    color coat_attenuation_out = math::lerp(color(1.000000, 1.000000, 1.000000), coat_color, coat);
+    float one_minus_coat_ior_out = 1.000000 - coat_IOR;
+    float one_plus_coat_ior_out = 1.000000 + coat_IOR;
+    color emission_weight_out = emission_color * emission;
+    color opacity_luminance_out = materialx::stdlib_1_10::mx_luminance_color3(opacity, color(0.272229, 0.674082, 0.053689));
+    float3 coat_tangent_rotate_out = materialx::stdlib_1_10::mx_rotate3d_vector3(mxp_in:tangent, mxp_amount:coat_tangent_rotate_degree_out, mxp_axis:coat_normal);
+    auto artistic_ior_result = materialx::pbrlib_1_10::mx_artistic_ior(mxp_reflectivity:metal_reflectivity_out, mxp_edge_color:metal_edgecolor_out);
+    float coat_affect_roughness_multiply2_out = coat_affect_roughness_multiply1_out * coat_roughness;
+    float3 tangent_rotate_out = materialx::stdlib_1_10::mx_rotate3d_vector3(mxp_in:tangent, mxp_amount:tangent_rotate_degree_out, mxp_axis:normal);
+    float transmission_roughness_clamped_out = math::clamp(transmission_roughness_add_out, 0.000000, 1.000000);
+    float coat_gamma_multiply_out = coat_clamped_out * coat_affect_color;
+    float coat_ior_to_F0_sqrt_out = one_minus_coat_ior_out / one_plus_coat_ior_out;
+    float opacity_luminance_float_out = materialx::stdlib_1_10::mx_extract_color3(opacity_luminance_out, 0);
+    float3 coat_tangent_rotate_normalize_out = math::normalize(coat_tangent_rotate_out);
+    float coat_affected_roughness_out = math::lerp(specular_roughness, 1.000000, coat_affect_roughness_multiply2_out);
+    float3 tangent_rotate_normalize_out = math::normalize(tangent_rotate_out);
+    float coat_affected_transmission_roughness_out = math::lerp(transmission_roughness_clamped_out, 1.000000, coat_affect_roughness_multiply2_out);
+    float coat_gamma_out = coat_gamma_multiply_out + 1.000000;
+    float coat_ior_to_F0_out = coat_ior_to_F0_sqrt_out * coat_ior_to_F0_sqrt_out;
+    float3 coat_tangent_out = materialx::stdlib_1_10::mx_ifgreater_vector3(coat_anisotropy, 0.000000, coat_tangent_rotate_normalize_out, tangent);
+    float2 main_roughness_out = materialx::pbrlib_1_10::mx_roughness_anisotropy(mxp_roughness:coat_affected_roughness_out, mxp_anisotropy:specular_anisotropy);
+    float3 main_tangent_out = materialx::stdlib_1_10::mx_ifgreater_vector3(specular_anisotropy, 0.000000, tangent_rotate_normalize_out, tangent);
+    float2 transmission_roughness_out = materialx::pbrlib_1_10::mx_roughness_anisotropy(mxp_roughness:coat_affected_transmission_roughness_out, mxp_anisotropy:specular_anisotropy);
+    color coat_affected_subsurface_color_out = math::pow(subsurface_color_nonnegative_out, coat_gamma_out);
+    color coat_affected_diffuse_color_out = math::pow(base_color_nonnegative_out, coat_gamma_out);
+    float one_minus_coat_ior_to_F0_out = 1.000000 - coat_ior_to_F0_out;
+    color emission_color0_out = NG_convert_float_color3(one_minus_coat_ior_to_F0_out);
+    material metal_bsdf_out = materialx::pbrlib_1_10::mx_conductor_bsdf(mxp_weight:1.000000, mxp_ior:artistic_ior_result.mxp_ior, mxp_extinction:artistic_ior_result.mxp_extinction, mxp_roughness:main_roughness_out, mxp_thinfilm_thickness:thin_film_thickness, mxp_thinfilm_ior:thin_film_IOR, mxp_normal:normal, mxp_tangent:main_tangent_out, mxp_distribution:mx_distribution_type_ggx);
+    material transmission_bsdf_out = materialx::pbrlib_1_10::mx_dielectric_bsdf(mxp_weight:1.000000, mxp_tint:transmission_color, mxp_ior:specular_IOR, mxp_roughness:transmission_roughness_out, mxp_thinfilm_thickness:0.000000, mxp_thinfilm_ior:1.500000, mxp_normal:normal, mxp_tangent:main_tangent_out, mxp_distribution:mx_distribution_type_ggx, mxp_scatter_mode:mx_scatter_mode_T, mxp_base:material(), mxp_top_weight:1.000000);
+    material translucent_bsdf_out = materialx::pbrlib_1_10::mx_translucent_bsdf(mxp_weight:1.000000, mxp_color:coat_affected_subsurface_color_out, mxp_normal:normal);
+    material subsurface_bsdf_out = materialx::pbrlib_1_10::mx_subsurface_bsdf(mxp_weight:1.000000, mxp_color:coat_affected_subsurface_color_out, mxp_radius:subsurface_radius_scaled_out, mxp_anisotropy:subsurface_anisotropy, mxp_normal:normal);
+    material selected_subsurface_bsdf_out = materialx::pbrlib_1_10::mx_mix_bsdf(mxp_fg:translucent_bsdf_out, mxp_bg:subsurface_bsdf_out, mxp_mix:subsurface_selector_out);
+    material diffuse_bsdf_out = materialx::pbrlib_1_10::mx_oren_nayar_diffuse_bsdf(mxp_weight:base, mxp_color:coat_affected_diffuse_color_out, mxp_roughness:diffuse_roughness, mxp_normal:normal, mxp_energy_compensation:false);
+    material subsurface_mix_out = materialx::pbrlib_1_10::mx_mix_bsdf(mxp_fg:selected_subsurface_bsdf_out, mxp_bg:diffuse_bsdf_out, mxp_mix:subsurface);
+    material sheen_layer_out = materialx::pbrlib_1_10::mx_sheen_bsdf(mxp_weight:sheen, mxp_color:sheen_color, mxp_roughness:sheen_roughness, mxp_normal:normal, mxp_mode:mx_sheen_mode_conty_kulla, mxp_base:subsurface_mix_out);
+    material transmission_mix_out = materialx::pbrlib_1_10::mx_mix_bsdf(mxp_fg:transmission_bsdf_out, mxp_bg:sheen_layer_out, mxp_mix:transmission);
+    material specular_layer_out = materialx::pbrlib_1_10::mx_dielectric_bsdf(mxp_weight:specular, mxp_tint:specular_color, mxp_ior:specular_IOR, mxp_roughness:main_roughness_out, mxp_thinfilm_thickness:thin_film_thickness, mxp_thinfilm_ior:thin_film_IOR, mxp_normal:normal, mxp_tangent:main_tangent_out, mxp_distribution:mx_distribution_type_ggx, mxp_scatter_mode:mx_scatter_mode_R, mxp_base:transmission_mix_out, mxp_top_weight:1.000000);
+    material metalness_mix_out = materialx::pbrlib_1_10::mx_mix_bsdf(mxp_fg:metal_bsdf_out, mxp_bg:specular_layer_out, mxp_mix:metalness);
+    material thin_film_layer_attenuated_out = materialx::pbrlib_1_10::mx_multiply_bsdf_color3(mxp_in1:metalness_mix_out, mxp_in2:coat_attenuation_out);
+    material coat_layer_out = materialx::pbrlib_1_10::mx_dielectric_bsdf(mxp_weight:coat, mxp_tint:color(1.000000, 1.000000, 1.000000), mxp_ior:coat_IOR, mxp_roughness:coat_roughness_vector_out, mxp_thinfilm_thickness:0.000000, mxp_thinfilm_ior:1.500000, mxp_normal:coat_normal, mxp_tangent:coat_tangent_out, mxp_distribution:mx_distribution_type_ggx, mxp_scatter_mode:mx_scatter_mode_R, mxp_base:thin_film_layer_attenuated_out, mxp_top_weight:1.000000);
+    material emission_edf_out = materialx::pbrlib_1_10::mx_uniform_edf(mxp_color:emission_weight_out);
+    material coat_tinted_emission_edf_out = materialx::pbrlib_1_10::mx_multiply_edf_color3(mxp_in1:emission_edf_out, mxp_in2:coat_color);
+    material coat_emission_edf_out = materialx::pbrlib_1_10::mx_generalized_schlick_edf(mxp_color0:emission_color0_out, mxp_color90:color(0.000000, 0.000000, 0.000000), mxp_exponent:5.000000, mxp_base:coat_tinted_emission_edf_out);
+    material blended_coat_emission_edf_out = materialx::pbrlib_1_10::mx_mix_edf(mxp_fg:coat_emission_edf_out, mxp_bg:emission_edf_out, mxp_mix:coat);
+    material shader_constructor_out = materialx::pbrlib_1_10::mx_surface(mxp_bsdf: coat_layer_out, mxp_edf: blended_coat_emission_edf_out, mxp_opacity: opacity_luminance_float_out, mxp_thin_walled: false);
+}
+in material(shader_constructor_out);
+
+export material bark
+(
+    uniform mx_coordinatespace_type geomprop_Nworld_space = mx_coordinatespace_type_world
+    [[
+        materialx::core::origin("Nworld")
+    ]],
+    uniform mx_coordinatespace_type geomprop_Tworld_space = mx_coordinatespace_type_world
+    [[
+        materialx::core::origin("Tworld")
+    ]],
+    uniform int geomprop_Tworld_index = 0
+    [[
+        materialx::core::origin("Tworld")
+    ]],
+    uniform string paintcolour_13_geomprop = "displayColor"
+    [[
+        materialx::core::origin("paintcolour_13/geomprop")
+    ]],
+    color paintcolour_13_default = color(0.500000, 0.500000, 0.500000)
+    [[
+        materialx::core::origin("paintcolour_13/default")
+    ]],
+    uniform mx_coordinatespace_type P_0_space = mx_coordinatespace_type_object
+    [[
+        materialx::core::origin("P_0/space")
+    ]],
+    float3 Pbark_285_in2 = float3(14.000000, 1.500000, 14.000000)
+    [[
+        materialx::core::origin("Pbark_285/in2")
+    ]],
+    float barkn_286_amplitude = 1.000000
+    [[
+        materialx::core::origin("barkn_286/amplitude")
+    ]],
+    int barkn_286_octaves = 3
+    [[
+        materialx::core::origin("barkn_286/octaves")
+    ]],
+    float barkn_286_lacunarity = 2.000000
+    [[
+        materialx::core::origin("barkn_286/lacunarity")
+    ]],
+    float barkn_286_diminish = 0.500000
+    [[
+        materialx::core::origin("barkn_286/diminish")
+    ]],
+    float mul_287_in2 = 0.500000
+    [[
+        materialx::core::origin("mul_287/in2")
+    ]],
+    float add_288_in2 = 0.500000
+    [[
+        materialx::core::origin("add_288/in2")
+    ]],
+    float clamp_289_low = 0.000000
+    [[
+        materialx::core::origin("clamp_289/low")
+    ]],
+    float clamp_289_high = 1.000000
+    [[
+        materialx::core::origin("clamp_289/high")
+    ]],
+    float mul_290_in2 = 0.500000
+    [[
+        materialx::core::origin("mul_290/in2")
+    ]],
+    float add_291_in2 = 0.600000
+    [[
+        materialx::core::origin("add_291/in2")
+    ]],
+    float bark_shader_293_base = 1.000000
+    [[
+        materialx::core::origin("bark_shader_293/base")
+    ]],
+    float bark_shader_293_diffuse_roughness = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/diffuse_roughness")
+    ]],
+    float bark_shader_293_metalness = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/metalness")
+    ]],
+    float bark_shader_293_specular = 0.150000
+    [[
+        materialx::core::origin("bark_shader_293/specular")
+    ]],
+    color bark_shader_293_specular_color = color(1.000000, 1.000000, 1.000000)
+    [[
+        materialx::core::origin("bark_shader_293/specular_color")
+    ]],
+    float bark_shader_293_specular_roughness = 0.900000
+    [[
+        materialx::core::origin("bark_shader_293/specular_roughness")
+    ]],
+    float bark_shader_293_specular_IOR = 1.500000
+    [[
+        materialx::core::origin("bark_shader_293/specular_IOR")
+    ]],
+    float bark_shader_293_specular_anisotropy = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/specular_anisotropy")
+    ]],
+    float bark_shader_293_specular_rotation = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/specular_rotation")
+    ]],
+    float bark_shader_293_transmission = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/transmission")
+    ]],
+    color bark_shader_293_transmission_color = color(1.000000, 1.000000, 1.000000)
+    [[
+        materialx::core::origin("bark_shader_293/transmission_color")
+    ]],
+    float bark_shader_293_transmission_depth = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/transmission_depth")
+    ]],
+    color bark_shader_293_transmission_scatter = color(0.000000, 0.000000, 0.000000)
+    [[
+        materialx::core::origin("bark_shader_293/transmission_scatter")
+    ]],
+    float bark_shader_293_transmission_scatter_anisotropy = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/transmission_scatter_anisotropy")
+    ]],
+    float bark_shader_293_transmission_dispersion = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/transmission_dispersion")
+    ]],
+    float bark_shader_293_transmission_extra_roughness = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/transmission_extra_roughness")
+    ]],
+    float bark_shader_293_subsurface = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/subsurface")
+    ]],
+    color bark_shader_293_subsurface_color = color(1.000000, 1.000000, 1.000000)
+    [[
+        materialx::core::origin("bark_shader_293/subsurface_color")
+    ]],
+    color bark_shader_293_subsurface_radius = color(1.000000, 1.000000, 1.000000)
+    [[
+        materialx::core::origin("bark_shader_293/subsurface_radius")
+    ]],
+    float bark_shader_293_subsurface_scale = 1.000000
+    [[
+        materialx::core::origin("bark_shader_293/subsurface_scale")
+    ]],
+    float bark_shader_293_subsurface_anisotropy = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/subsurface_anisotropy")
+    ]],
+    float bark_shader_293_sheen = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/sheen")
+    ]],
+    color bark_shader_293_sheen_color = color(1.000000, 1.000000, 1.000000)
+    [[
+        materialx::core::origin("bark_shader_293/sheen_color")
+    ]],
+    float bark_shader_293_sheen_roughness = 0.300000
+    [[
+        materialx::core::origin("bark_shader_293/sheen_roughness")
+    ]],
+    float bark_shader_293_coat = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/coat")
+    ]],
+    color bark_shader_293_coat_color = color(1.000000, 1.000000, 1.000000)
+    [[
+        materialx::core::origin("bark_shader_293/coat_color")
+    ]],
+    float bark_shader_293_coat_roughness = 0.100000
+    [[
+        materialx::core::origin("bark_shader_293/coat_roughness")
+    ]],
+    float bark_shader_293_coat_anisotropy = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/coat_anisotropy")
+    ]],
+    float bark_shader_293_coat_rotation = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/coat_rotation")
+    ]],
+    float bark_shader_293_coat_IOR = 1.500000
+    [[
+        materialx::core::origin("bark_shader_293/coat_IOR")
+    ]],
+    float bark_shader_293_coat_affect_color = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/coat_affect_color")
+    ]],
+    float bark_shader_293_coat_affect_roughness = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/coat_affect_roughness")
+    ]],
+    float bark_shader_293_thin_film_thickness = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/thin_film_thickness")
+    ]],
+    float bark_shader_293_thin_film_IOR = 1.500000
+    [[
+        materialx::core::origin("bark_shader_293/thin_film_IOR")
+    ]],
+    float bark_emission = 0.000000
+    [[
+        materialx::core::origin("bark_shader_293/emission")
+    ]],
+    color bark_shader_293_emission_color = color(1.000000, 1.000000, 1.000000)
+    [[
+        materialx::core::origin("bark_shader_293/emission_color")
+    ]],
+    color bark_shader_293_opacity = color(1.000000, 1.000000, 1.000000)
+    [[
+        materialx::core::origin("bark_shader_293/opacity")
+    ]],
+    bool bark_shader_293_thin_walled = false
+    [[
+        materialx::core::origin("bark_shader_293/thin_walled")
+    ]]
+)
+= let
+{
+    material backsurfaceshader = material();
+    material displacementshader = material();
+    float3 geomprop_Nworld_out1 = materialx::stdlib_1_10::mx_normal_vector3(mxp_space:geomprop_Nworld_space);
+    float3 geomprop_Tworld_out1 = materialx::stdlib_1_10::mx_tangent_vector3(mxp_space:geomprop_Tworld_space, mxp_index:geomprop_Tworld_index);
+    color paintcolour_13_out = materialx::stdlib_1_10::mx_geompropvalue_color3(mxp_geomprop:paintcolour_13_geomprop, mxp_default:paintcolour_13_default);
+    float3 P_0_out = materialx::stdlib_1_10::mx_position_vector3(mxp_space:P_0_space);
+    float3 Pbark_285_out = P_0_out * Pbark_285_in2;
+    float barkn_286_out = materialx::stdlib_1_10::mx_fractal3d_float(mxp_amplitude:barkn_286_amplitude, mxp_octaves:barkn_286_octaves, mxp_lacunarity:barkn_286_lacunarity, mxp_diminish:barkn_286_diminish, mxp_position:Pbark_285_out);
+    float mul_287_out = barkn_286_out * mul_287_in2;
+    float add_288_out = mul_287_out + add_288_in2;
+    float clamp_289_out = math::clamp(add_288_out, clamp_289_low, clamp_289_high);
+    float mul_290_out = clamp_289_out * mul_290_in2;
+    float add_291_out = mul_290_out + add_291_in2;
+    color cmul_292_out = paintcolour_13_out * add_291_out;
+    material bark_shader_293_out = NG_standard_surface_surfaceshader_100(bark_shader_293_base, cmul_292_out, bark_shader_293_diffuse_roughness, bark_shader_293_metalness, bark_shader_293_specular, bark_shader_293_specular_color, bark_shader_293_specular_roughness, bark_shader_293_specular_IOR, bark_shader_293_specular_anisotropy, bark_shader_293_specular_rotation, bark_shader_293_transmission, bark_shader_293_transmission_color, bark_shader_293_transmission_depth, bark_shader_293_transmission_scatter, bark_shader_293_transmission_scatter_anisotropy, bark_shader_293_transmission_dispersion, bark_shader_293_transmission_extra_roughness, bark_shader_293_subsurface, bark_shader_293_subsurface_color, bark_shader_293_subsurface_radius, bark_shader_293_subsurface_scale, bark_shader_293_subsurface_anisotropy, bark_shader_293_sheen, bark_shader_293_sheen_color, bark_shader_293_sheen_roughness, bark_shader_293_coat, bark_shader_293_coat_color, bark_shader_293_coat_roughness, bark_shader_293_coat_anisotropy, bark_shader_293_coat_rotation, bark_shader_293_coat_IOR, geomprop_Nworld_out1, bark_shader_293_coat_affect_color, bark_shader_293_coat_affect_roughness, bark_shader_293_thin_film_thickness, bark_shader_293_thin_film_IOR, bark_emission, bark_shader_293_emission_color, bark_shader_293_opacity, bark_shader_293_thin_walled, geomprop_Nworld_out1, geomprop_Tworld_out1);
+    material bark_out = materialx::stdlib_1_10::mx_surfacematerial(mxp_surfaceshader: bark_shader_293_out, mxp_backsurfaceshader: backsurfaceshader, mxp_displacementshader: displacementshader);
+    material finalOutput__ = bark_out;
+}
+in material(finalOutput__);

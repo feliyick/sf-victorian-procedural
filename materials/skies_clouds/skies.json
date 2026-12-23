@@ -1,0 +1,22 @@
+{
+ "morning": {
+  "file": "sky_morning.exr",
+  "mean_luminance": 0.60355,
+  "cloud_cover": 0.119
+ },
+ "midday": {
+  "file": "sky_midday.exr",
+  "mean_luminance": 0.58775,
+  "cloud_cover": 0.523
+ },
+ "dusk": {
+  "file": "sky_dusk.exr",
+  "mean_luminance": 0.32631,
+  "cloud_cover": 0.31
+ },
+ "night": {
+  "file": "sky_night.exr",
+  "mean_luminance": 0.01816,
+  "cloud_cover": 0.065
+ }
+}

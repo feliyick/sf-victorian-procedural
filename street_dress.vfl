@@ -9,7 +9,15 @@
 //   * markings    double yellow centre line on every street between two blocks, continental crosswalks at the
 //                 corners (white bars), group "markings", material street_paint
 //   * tree wells  1 m soil squares in the sidewalk with a street tree point (group "street_trees": pscale, tree_h)
-//   * points      parked cars (group car_pts: s@prop_file, orient), fire hydrants (hydrant_pts), bin sets (bin_pts)
+//   * points      parked cars (group car_pts: s@prop_file, orient), fire hydrants (hydrant_pts), bin sets (bin_pts),
+//                 corner stop signs + street-name blades (sign_pts; sign_kit.py, names per street line),
+//                 wood utility poles (pole_pts; pole_kit.py)
+//   * addresses   one point per house (addr_pts: lot_id, house_number, street_idx), SF numbering per street line
+//   * wear        street-cleaning signs mid-block (sign_pts), parking meters on the main street (furn_pts), the address
+//                 stencilled on the kerb in front of each lot (kerb_P / kerb_orient on addr_pts)
+//   * Muni        trolley wires + steel poles along the main street (trolley_wires, pole_pts), stops (sign_pts), bus zones
+//   * wires       power / secondary / comm lines pole to pole + service drops to the houses (group "wires")
+//   * red kerbs   corners + hydrants (group markings)
 //                 -> referenced as labelled assets (library/props, street_kit.py)
 // Right-hand traffic: cars park facing the way their lane runs (kerb on their right).
 // Controls (spare parms, from NB_CONTROLS): sidewalk_w, kerb_h, car_density, street_trees, bin_chance, seed.
@@ -17,8 +25,29 @@
 #include "nb_lib.h"
 
 
+function float ramp_drop(vector P; vector RK[], RE[], RI[]; float RLEN, RHW, RFL, KH) {
+    float best = 0;
+    for (int r = 0; r < len(RK); r++) {
+        vector d = set(P.x - RK[r].x, 0, P.z - RK[r].z);
+        float su = abs(dot(d, RE[r])), din = dot(d, RI[r]);
+        if (din < -0.05 || din > RLEN || su > RHW + RFL) continue;
+        float k = KH * clamp(1.0 - max(din, 0.0) / RLEN, 0.0, 1.0) * clamp(1.0 - (su - RHW) / RFL, 0.0, 1.0);
+        best = max(best, k);
+    }
+    return best;
+}
 function float gh(float x, z; float hx[], hz[], hh[], hr[]; float tx, tz) { return nb_height(x, z, hx, hz, hh, hr, tx, tz); }
 function float rr(int seed, s) { return rand(seed * 7919 + 31337 + s); }
+// orientation of a flat prop lying on the hill at X: x along xd, z along zd (both horizontal), y = the ground's up
+function vector4 ground_q(vector X, xd, zd; float ex, ez; float hx[], hz[], hh[], hr[]; float tx, tz) {
+    vector px = X + xd * ex, mx = X - xd * ex, pz = X + zd * ez, mz = X - zd * ez;
+    px.y = gh(px.x, px.z, hx, hz, hh, hr, tx, tz); mx.y = gh(mx.x, mx.z, hx, hz, hh, hr, tx, tz);
+    pz.y = gh(pz.x, pz.z, hx, hz, hh, hr, tx, tz); mz.y = gh(mz.x, mz.z, hx, hz, hh, hr, tx, tz);
+    vector ax = normalize(px - mx), az = normalize(pz - mz);
+    vector ay = normalize(cross(az, ax));
+    az = cross(ax, ay);
+    return quaternion(set(ax, ay, az));
+}
 
 // a flat-ish quad draped on the ground: corners given in XZ, heights from the terrain + lift
 function int dquad(vector a, b, c, d; float lift; float hx[], hz[], hh[], hr[]; float tx, tz) {
@@ -65,9 +94,109 @@ function int near_drive(vector X; float m; vector DPOS[], DAX[]; float DHALF[]) 
     }
     return 0;
 }
+// a box in a house's frame (x along the facade from O, z out of the facade), y given in WORLD heights; no bottom face.
+// Fills the gap a hill leaves under a house / stoop placed level at its front-middle ground height.
+function void hbox(vector O, hx, f; float x0, x1, z0, z1, y0, y1; string grp, mat; vector cd; int sid) {
+    vector c[];
+    float xs[] = array(x0, x1, x1, x0);
+    float zs[] = array(z0, z0, z1, z1);
+    for (int k = 0; k < 8; k++) { vector Q = O + hx * xs[k % 4] + f * zs[k % 4]; Q.y = k < 4 ? y0 : y1; append(c, Q); }
+    vector mid = (c[0] + c[6]) * 0.5;
+    int quads[] = array(0, 1, 5, 4,  1, 2, 6, 5,  2, 3, 7, 6,  3, 0, 4, 7,  4, 5, 6, 7);
+    for (int q = 0; q < 5; q++) {
+        int a = quads[q * 4], b = quads[q * 4 + 1], d = quads[q * 4 + 3];
+        vector nrm = cross(c[b] - c[a], c[d] - c[a]);
+        vector fc = (c[a] + c[quads[q * 4 + 2]]) * 0.5;
+        int ids[];
+        for (int k = 0; k < 4; k++) append(ids, addpoint(0, c[quads[q * 4 + k]]));
+        int pr = dot(nrm, fc - mid) > 0 ? addprim(0, "poly", ids[0], ids[3], ids[2], ids[1]) : addprim(0, "poly", ids[0], ids[1], ids[2], ids[3]);
+        setprimgroup(0, grp, pr, 1); setprimattrib(0, "material", pr, mat);
+        setprimattrib(0, "Cd", pr, pow(cd, 2.2)); setprimattrib(0, "semantic_id", pr, sid);
+    }
+}
+// a park path from A to B (XZ), w wide, in <= 2 m pieces draped on the hill; group park_paths
+function void park_path(vector A, B; float w; float hx[], hz[], hh[], hr[]; float tx, tz) {
+    vector e = normalize(set(B.x - A.x, 0, B.z - A.z)), n = set(-e.z, 0, e.x) * (w * 0.5);
+    float L = distance(set(A.x, 0, A.z), set(B.x, 0, B.z));
+    int ns = max(1, int(ceil(L / 2.0)));
+    for (int k = 0; k < ns && k < 400; k++) {
+        vector a = A + e * (L * k / ns), b = A + e * (L * (k + 1) / ns + 0.02);
+        int q = dquad(a - n, b - n, b + n, a + n, 0.03, hx, hz, hh, hr, tx, tz);
+        setprimgroup(0, "park_paths", q, 1); setprimattrib(0, "material", q, "concrete");
+        setprimattrib(0, "Cd", q, pow({0.62, 0.57, 0.48}, 2.2)); setprimattrib(0, "semantic_id", q, 12);
+    }
+}
+function float seg_d(vector X, A, B) {
+    vector x = set(X.x, 0, X.z), a = set(A.x, 0, A.z), b = set(B.x, 0, B.z), ab = b - a;
+    float t = clamp(dot(x - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    return distance(x, a + ab * t);
+}
+// lowest ground under a rectangular footprint (centre X, unit axes ax / az, half sizes), so a flat-bottomed prop on a
+// slope sits with its downhill edge on the ground (the uphill edge sinks a little) instead of floating
+function float foot_min(vector X, ax, az; float hxs, hzs; float hx[], hz[], hh[], hr[]; float tx, tz) {
+    float m = 1e9;
+    for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
+        vector q = X + ax * (hxs * i) + az * (hzs * j);
+        m = min(m, nb_height(q.x, q.z, hx, hz, hh, hr, tx, tz));
+    }
+    return m;
+}
 function int near_any(vector X; float m; vector L[]) {
     foreach (vector P; L) { vector v = X - P; v.y = 0; if (length(v) < m) return 1; }
     return 0;
+}
+// the neighbouring edge of the same block at an edge's end (b) / start (a) = the cross street there
+function int next_edge(int i; int EBK[]; int NE) {
+    if (i + 1 < NE && EBK[i + 1] == EBK[i]) return i + 1;
+    int j = i; for (int k = 0; k < 64 && j > 0 && EBK[j - 1] == EBK[i]; k++) j--; return j;
+}
+function int prev_edge(int i; int EBK[]; int NE) {
+    if (i > 0 && EBK[i - 1] == EBK[i]) return i - 1;
+    int j = i; for (int k = 0; k < 64 && j + 1 < NE && EBK[j + 1] == EBK[i]; k++) j++; return j;
+}
+
+// red kerb paint (no stopping / bus zone) from s0 to s1 along an edge (a, e, outward n): kerb top + face, 0.5 m pieces
+// so it follows the (split) slabs, never across a driveway kerb cut
+function void red_kerb(vector a, e, n; float s0, s1, SWK, KH; float hx[], hz[], hh[], hr[]; float tx, tz; vector DPOS[], DAX[]; float DHALF[]) {
+    for (float s = s0; s < s1 - 0.05; s += 0.5) {
+        float s2 = min(s + 0.5, s1);
+        vector k0 = a + e * s + n * SWK, k1 = a + e * s2 + n * SWK;
+        if (near_drive((k0 + k1) * 0.5 - n * 0.3, 0.6, DPOS, DAX, DHALF)) continue;
+        int top = dquad(k0 - n * 0.15, k1 - n * 0.15, k1 + n * 0.004, k0 + n * 0.004, KH + 0.008, hx, hz, hh, hr, tx, tz);
+        paint(top, "markings", {0.70, 0.13, 0.11});
+        float g0 = nb_height(k0.x, k0.z, hx, hz, hh, hr, tx, tz), g1 = nb_height(k1.x, k1.z, hx, hz, hh, hr, tx, tz);
+        vector o = n * 0.006;
+        int fp[] = array(addpoint(0, set(k0.x, g0 + KH + 0.008, k0.z) + o), addpoint(0, set(k1.x, g1 + KH + 0.008, k1.z) + o),
+                         addpoint(0, set(k1.x, g1 - 0.01, k1.z) + o), addpoint(0, set(k0.x, g0 - 0.01, k0.z) + o));
+        vector fn = cross(point(0, "P", fp[1]) - point(0, "P", fp[0]), point(0, "P", fp[3]) - point(0, "P", fp[0]));
+        int face = dot(fn, n) > 0 ? addprim(0, "poly", fp[0], fp[1], fp[2], fp[3]) : addprim(0, "poly", fp[0], fp[3], fp[2], fp[1]);   // same rule as dquad
+        paint(face, "markings", {0.70, 0.13, 0.11});
+    }
+}
+
+// an overhead wire from A to B: a thin 5-sided tube sagging (parabola ~ catenary) by 'sag' at mid-span, ~1.5 m pieces.
+// Real mesh (not a curve): RTX and the label image both see it. Group "wires", class power_line (25).
+function void wire(vector A, B; float sag, r; string mat; vector srgb; string grp; int sid) {
+    vector d = B - A;
+    float L = length(d);
+    if (L < 0.3) return;
+    int ns = max(2, int(ceil(L / 1.5))), NS = 5;
+    vector dir = normalize(d), upv = {0, 1, 0};
+    vector sd = cross(dir, upv);
+    sd = length(sd) < 1e-4 ? set(1, 0, 0) : normalize(sd);
+    vector up2 = normalize(cross(sd, dir));
+    int ring[];
+    for (int j = 0; j <= ns; j++) {
+        float t = float(j) / ns;
+        vector C = A + d * t - upv * (sag * 4.0 * t * (1.0 - t));
+        for (int k = 0; k < NS; k++) { float an = 2 * M_PI * k / NS; append(ring, addpoint(0, C + (sd * cos(an) + up2 * sin(an)) * r)); }
+    }
+    vector cd = pow(srgb, 2.2);
+    for (int j = 0; j < ns; j++) for (int k = 0; k < NS; k++) {
+        int pr = addprim(0, "poly", ring[j * NS + k], ring[(j + 1) * NS + k], ring[(j + 1) * NS + (k + 1) % NS], ring[j * NS + (k + 1) % NS]);
+        setprimgroup(0, grp, pr, 1); setprimattrib(0, "material", pr, mat);
+        setprimattrib(0, "Cd", pr, cd); setprimattrib(0, "semantic_id", pr, sid);
+    }
 }
 
 float hx[] = detail(0, "hill_x"), hz[] = detail(0, "hill_z"), hh[] = detail(0, "hill_h"), hr[] = detail(0, "hill_r");
@@ -78,7 +207,7 @@ int SEED = chi("seed");
 vector UP = {0, 1, 0};
 
 // ---------------- block / park edges (outward normal, length) ----------------
-vector EA[], EB[], EN[], EC[];
+vector EA[], EB[], EN[], EC[]; int EBK[];
 for (int pr = 0; pr < nprimitives(0) && pr < 20000; pr++) {
     if (!inprimgroup(0, "blocks", pr) && !inprimgroup(0, "parks", pr)) continue;
     int pts[] = primpoints(0, pr);
@@ -90,7 +219,7 @@ for (int pr = 0; pr < nprimitives(0) && pr < 20000; pr++) {
         a.y = 0; b.y = 0;
         vector e = normalize(b - a), n = set(e.z, 0, -e.x);
         if (dot(n, (a + b) * 0.5 - c) < 0) n = -n;
-        append(EA, a); append(EB, b); append(EN, n); append(EC, c);
+        append(EA, a); append(EB, b); append(EN, n); append(EC, c); append(EBK, pr);
     }
 }
 int NE = len(EA);
@@ -101,8 +230,9 @@ for (int p = 0; p < npoints(0) && p < 50000; p++) if (inpointgroup(0, "lamps", p
 
 // ---------------- houses: driveways (and the facts the rest needs) ----------------
 vector DPOS[], DAX[]; float DHALF[];                                 // driveway kerb-centre, along-axis, half width
-vector HP[], HX[], HF[]; float HW[], HSB[], HG0[], HG1[];
+vector HP[], HX[], HF[]; float HW[], HSB[], HG0[], HG1[]; int HLOT[];
 vector SPOS[], SAX[]; float SHALF[];                                 // stoops: kerb-centre, along-axis, half width
+float STOOP_CLR = 1.0;                                                // signs, poles, meters, hydrants: >= 1 m clear of a stoop's side
 float F = 0.6;                                                        // flare
 for (int hp = 0; hp < npoints(1); hp++) {
     if (!inpointgroup(1, "house_pts", hp)) continue;
@@ -114,9 +244,105 @@ for (int hp = 0; hp < npoints(1); hp++) {
     float W = point(1, "W", hp), sb = point(1, "setback", hp);
     float g0 = point(2, "garage_x0", proto), g1 = point(2, "garage_x1", proto);
     append(HP, P); append(HX, hxa); append(HF, f); append(HW, W); append(HSB, sb); append(HG0, g0); append(HG1, g1);
+    int lot_ = point(1, "lot_id", hp); append(HLOT, lot_);
     float sx0 = point(2, "door_x0", proto), sx1 = point(2, "door_x1", proto);
     if (point(2, "door_y0", proto) > 0.3 && sx1 > sx0) {          // raised entry: its stoop comes down onto the sidewalk
         append(SPOS, P + f * sb + hxa * ((sx0 + sx1) * 0.5) + f * SWK); append(SAX, hxa); append(SHALF, (sx1 - sx0) * 0.5 + 0.6);
+    }
+    // ---------- the house meets the hill (SF): the house is level, the sidewalk slopes past it ----------
+    // house_points set the base (garage floor on the sidewalk). Here: what fills between the base and the ground.
+    {
+        float D = point(2, "D", proto), low = 1e9;
+        for (int i = 0; i <= 4; i++) for (int j = 0; j <= 2; j++) {
+            vector Q = P + hxa * (W * i / 4.0) - f * (D * j / 2.0);
+            low = min(low, gh(Q.x, Q.z, hx, hz, hh, hr, tx, tz));
+        }
+        // hidden fill under the house (its sides show at a row end), set just behind the facade
+        if (P.y > low + KH + 0.01)
+            hbox(P, hxa, f, 0.01, W - 0.01, -D + 0.05, -0.02, low - 0.3, P.y - 0.002, "foundation", "concrete", {0.58, 0.57, 0.54}, 1);
+        // base wall: flush with the facade, from the level house base down to the sloping paving (cut on the diagonal)
+        float rb = rand(SEED * 71 + hp * 13 + 1);
+        vector bcol = rb < 0.35 ? {0.58, 0.57, 0.54} : (rb < 0.6 ? {0.72, 0.66, 0.58} : (rb < 0.85 ? {0.52, 0.50, 0.47} : {0.33, 0.31, 0.30}));
+        string bmat = rb >= 0.6 && rb < 0.85 ? "granite" : "concrete";
+        int nseg = max(1, int(ceil(W / 0.5)));
+        for (int k = 0; k < nseg; k++) {
+            float xa = W * k / nseg, xb = W * (k + 1) / nseg;
+            vector A = P + hxa * xa + f * 0.015, B = P + hxa * xb + f * 0.015;
+            float ya = gh(A.x, A.z, hx, hz, hh, hr, tx, tz) + KH - 0.05, yb = gh(B.x, B.z, hx, hz, hh, hr, tx, tz) + KH - 0.05;
+            if (min(ya, yb) > P.y - 0.02) continue;
+            int q0 = addpoint(0, set(A.x, min(ya, P.y), A.z)), q1 = addpoint(0, set(B.x, min(yb, P.y), B.z));
+            int q2 = addpoint(0, set(B.x, P.y, B.z)), q3 = addpoint(0, set(A.x, P.y, A.z));
+            vector nrm = cross(set(B.x, 0, B.z) - set(A.x, 0, A.z), {0, 1, 0});
+            int pr = dot(nrm, f) > 0 ? addprim(0, "poly", q0, q1, q2, q3) : addprim(0, "poly", q0, q3, q2, q1);
+            setprimgroup(0, "foundation", pr, 1); setprimattrib(0, "material", pr, bmat);
+            setprimattrib(0, "Cd", pr, pow(bcol, 2.2)); setprimattrib(0, "semantic_id", pr, 1);
+        }
+        // paving from the facade to the lot front (the setback), at sidewalk height; level with the garage floor
+        // across the garage (flaring out over F), like the flat pads SF cuts into a sloping sidewalk
+        float gA = point(2, "garage_x0", proto), gB = point(2, "garage_x1", proto);
+        int hasg = gB > gA + 0.5;
+        // height at the LOT LINE (shared with the driveway apron below, so the two meet without a step): a garage at
+        // the line (sb ~ 0) keeps the line level with its floor; one set back >= 1.5 m ramps down / up on the lot
+        // itself and the line stays at sidewalk height, like a real SF driveway
+        float KL = clamp(1.0 - sb / 1.5, 0.0, 1.0);
+        if (sb > 0.05) {
+            // 0.5 m pieces + the flare's corners (gA-F, gA, gB, gB+F) as cut lines: the paving then bends exactly where
+            // the driveway apron does (a piece spanning a corner cut it, up to ~0.2 m off the apron on steep lots)
+            float XB[];
+            for (int k = 0; k <= nseg; k++) append(XB, W * k / nseg);
+            if (hasg) { float cx[] = array(gA - F, gA, gB, gB + F); foreach (float c; cx) if (c > 0.02 && c < W - 0.02) append(XB, c); }
+            XB = sort(XB);
+            for (int k = 0; k + 1 < len(XB); k++) {
+                if (XB[k + 1] - XB[k] < 0.02) continue;
+                float xs2[] = array(XB[k], XB[k + 1]);
+                int nz = max(1, int(ceil(sb / 0.75)));                       // <= 0.75 m deep pieces: a deep setback on a
+                for (int kz = 0; kz < nz; kz++) {                             // hill no longer folds one 5 m quad
+                    int ids[];
+                    float zz[] = array(sb * kz / nz, sb * (kz + 1) / nz);
+                    foreach (float zq; zz) foreach (float xq; xs2) {
+                        vector X = P + hxa * xq + f * zq;
+                        float ysw = gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH;
+                        float sd = !hasg || xq <= gA - F || xq >= gB + F ? 0.0 : (xq < gA ? (xq - (gA - F)) / F : (xq > gB ? ((gB + F) - xq) / F : 1.0));
+                        float zt = zq / sb;                                    // 0 at the facade, 1 at the lot line
+                        append(ids, addpoint(0, set(X.x, lerp(ysw, P.y, sd * lerp(1.0, KL, smooth(0, 1, zt))) + 0.004, X.z)));
+                    }
+                    int pr = addprim(0, "poly", ids[0], ids[2], ids[3], ids[1]);
+                    vector e1 = point(0, "P", ids[1]) - point(0, "P", ids[0]), e2 = point(0, "P", ids[2]) - point(0, "P", ids[0]);
+                    if (cross(e2, e1).y < 0) { removeprim(0, pr, 1); pr = addprim(0, "poly", ids[0], ids[1], ids[3], ids[2]); }
+                    setprimgroup(0, "sidewalk", pr, 1); setprimattrib(0, "material", pr, "sidewalk");
+                    setprimattrib(0, "Cd", pr, pow({0.74, 0.73, 0.70}, 2.2)); setprimattrib(0, "semantic_id", pr, 12);
+                }
+            }
+        }
+        // raised entry: a solid base under the stoop where the sidewalk drops away beneath it
+        float fz = point(2, "front_z", proto);
+        float rs = rand(SEED * 73 + hp * 17 + 2);
+        vector scol = rs < 0.5 ? {0.62, 0.61, 0.58} : {0.68, 0.67, 0.64};
+        string smat = rs < 0.5 ? "granite" : "concrete";
+        if (point(2, "door_y0", proto) > 0.3 && sx1 > sx0 && fz > 0.3 && point(1, "stair_file", hp) == "") {   // (rebuilt stoops land by themselves)
+            float slow = 1e9;
+            for (int i = 0; i <= 2; i++) for (int j = 0; j <= 2; j++) {
+                vector Q = P + hxa * lerp(sx0, sx1, i / 2.0) + f * (fz * j / 2.0);
+                slow = min(slow, gh(Q.x, Q.z, hx, hz, hh, hr, tx, tz) + KH);
+            }
+            if (P.y > slow + 0.01)
+                hbox(P, hxa, f, sx0 + 0.02, sx1 - 0.02, 0.0, fz - 0.02, slow - 0.25, P.y - 0.003, "steps", smat, scol, 6);
+        }
+        // extra bottom steps (house_points decides how many): a landing, then even risers down to the sidewalk
+        int xn = point(1, "xsteps", hp);
+        if (xn > 0) {
+            float xr = point(1, "xrise", hp), xt = point(1, "xtop", hp), z0 = point(1, "xz0", hp);
+            float xa = point(1, "xx0", hp), xb = point(1, "xx1", hp);
+            for (int k = 1; k <= xn; k++) {
+                float za = z0 + (k - 1) * 0.28, zb = za + 0.28;
+                float lo = 1e9;
+                for (int i = 0; i <= 2; i++) for (int j = 0; j <= 1; j++) {
+                    vector Q = P + hxa * lerp(xa, xb, i / 2.0) + f * lerp(za, zb, j);
+                    lo = min(lo, gh(Q.x, Q.z, hx, hz, hh, hr, tx, tz) + KH);
+                }
+                hbox(P, hxa, f, xa, xb, za, zb, lo - 0.25, xt - (k - 1) * xr / xn, "steps", smat, scol, 6);
+            }
+        }
     }
     if (g1 <= g0 + 0.5) continue;
     vector fm0 = P + f * sb;                                          // the lot front line, at u = 0
@@ -131,7 +357,8 @@ for (int hp = 0; hp < npoints(1); hp++) {
         foreach (int p; cpp) { vector Q = point(0, "P", p); cen += Q; }
         cen /= len(cpp);
         float u = dot(cen - fm0, hxa), w = dot(cen - fm0, f);
-        if (w < -0.3 || w > SWK + 0.3 || u < g0 - F - 0.7 || u > g1 + F + 0.7) continue;
+        // only the street's sidewalk (in front of the lot line): never the lot's own front paving (split in <= 0.75 m rows)
+        if (w < 0.05 || w > SWK + 0.3 || u < g0 - F - 0.7 || u > g1 + F + 0.7) continue;
         if (abs(cen.y - gh(cen.x, cen.z, hx, hz, hh, hr, tx, tz)) > 1.0) continue;
         if (inprimgroup(0, "sidewalk", pr)) {
             int pp[] = primpoints(0, pr);
@@ -139,12 +366,15 @@ for (int hp = 0; hp < npoints(1); hp++) {
         }
         removeprim(0, pr, 1);
     }
-    // the apron: grid over u (breakpoints) x w (flat, then the ramp down to the road at the kerb)
+    // the apron: grid over u (breakpoints) x w (garage-floor threshold strip, sidewalk, then the ramp down to the
+    // road at the kerb). Only the strip next to the property line (LV m) is levelled to the garage floor: the
+    // walking zone keeps the street's slope (a full-width level patch left 0.2-0.3 m lips on steep streets)
+    float LV = 0.8;
     float us[] = array(umin, g0 - F, g0, g1, g1 + F, umax);
-    float ws[] = array(0.0, SWK - 0.9, SWK - 0.45, SWK);
+    float ws[] = array(0.0, LV, SWK - 0.9, SWK - 0.45, SWK);
     for (int i = 0; i < 5; i++) {
         if (us[i + 1] - us[i] < 0.01) continue;
-        for (int j = 0; j < 3; j++) {
+        for (int j = 0; j < 4; j++) {
             int ids[];
             float uu[] = array(us[i], us[i + 1], us[i + 1], us[i]), ww[] = array(ws[j], ws[j], ws[j + 1], ws[j + 1]);
             for (int k = 0; k < 4; k++) {
@@ -152,7 +382,10 @@ for (int hp = 0; hp < npoints(1); hp++) {
                 float side = u <= g0 - F || u >= g1 + F ? 0.0 : (u < g0 ? (u - (g0 - F)) / F : (u > g1 ? ((g1 + F) - u) / F : 1.0));
                 float ramp = smooth(0, 1, (w - (SWK - 0.9)) / 0.9);
                 vector X = fm0 + hxa * u + f * w;
-                append(ids, addpoint(0, set(X.x, gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH - (KH - 0.02) * ramp * side + 0.004, X.z)));
+                float lvl = 1.0 - smooth(0, 1, w / LV);                                                  // 1 at the property line
+                float KLd = clamp(1.0 - sb / 1.5, 0.0, 1.0);                                              // as the lot's paving
+                float ysw = gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH, yfl = lerp(ysw, P.y, side * lvl * KLd); // garage floor -> sidewalk
+                append(ids, addpoint(0, set(X.x, yfl - (yfl - (ysw - KH + 0.02)) * ramp * side + 0.004, X.z)));
             }
             int pr = addprim(0, "poly", ids[0], ids[3], ids[2], ids[1]);
             setprimgroup(0, "driveway", pr, 1); setprimattrib(0, "material", pr, "sidewalk");
@@ -176,9 +409,111 @@ for (int hp = 0; hp < npoints(1); hp++) {
 }
 
 // ---------------- per edge: opposite kerb, markings, hydrant, street trees, parked cars ----------------
-vector HYD[], TREES[];
+vector HYD[], TREES[], SIGNS[];
+int CAR_PT[], CAR_E[]; float CAR_S[], CAR_H[];               // parked cars, so a later bus zone can clear them
+float PERP_GRADE = 0.12; int nperp = 0;                              // 90-degree parking above this grade
 vector ref = normalize({1, 0, 0.37});                                 // picks ONE of the two edges facing each street
 float carL[] = array(4.6, 4.0, 4.7, 5.0);
+// library cars (car_kit.py): spare parms car_len / car_w = per-model length (m) and street weight, "" = the procedural kit
+string cls[] = split(chs("car_len")), cws[] = split(chs("car_w"));
+int NCM = len(cls); float CML[], CMW[]; float cwsum = 0;
+for (int m = 0; m < NCM; m++) { append(CML, atof(cls[m])); float wv = m < len(cws) ? atof(cws[m]) : 1.0; append(CMW, wv); cwsum += wv; }
+int NSLOT = max(1, chi("car_slots"));
+
+// ---------------- street names (corner signs): one name per street line, shared by the blocks on both sides -------
+int NNAMES = chi("sign_names");
+float ED[]; int ESN[], EKEY[]; vector ECAN[];
+for (int i = 0; i < NE; i++) {
+    vector a = EA[i], b = EB[i], n = EN[i], m = (a + b) * 0.5;
+    float D = 1e9;
+    for (int j = 0; j < NE; j++) {
+        if (j == i) continue;
+        vector p = EA[j], d = EB[j] - EA[j];
+        float den = n.x * d.z - n.z * d.x;
+        if (abs(den) < 1e-6) continue;
+        float t = ((p.x - m.x) * d.z - (p.z - m.z) * d.x) / den, s2 = ((p.x - m.x) * n.z - (p.z - m.z) * n.x) / den;
+        if (t > 1.0 && s2 >= 0 && s2 <= 1) D = min(D, t);
+    }
+    append(ED, D);
+    vector e = normalize(b - a); if (e.x < 0 || (abs(e.x) < 1e-6 && e.z < 0)) e = -e;
+    vector C = m + n * (D < 60 ? D * 0.5 : SWK + 4.0), perp = set(-e.z, 0, e.x);
+    int key = int(rint(degrees(atan2(e.z, e.x)) / 4.0)) * 1000 + int(rint(dot(C, perp) / 6.0));
+    append(EKEY, key); append(ECAN, e);
+}
+{   // one DIFFERENT name per street line (a seed's streets never share a name, so addresses are unique): the distinct
+    // keys in order of appearance, name = (seeded offset + 7 x index) mod NNAMES (7 is coprime to 40: no repeats)
+    int keys[]; int off = int(rand(SEED * 0.113 + 0.5) * max(NNAMES, 1));
+    for (int i = 0; i < NE; i++) {
+        int d = find(keys, EKEY[i]);
+        if (d < 0) { append(keys, EKEY[i]); d = len(keys) - 1; }
+        append(ESN, NNAMES > 0 ? (off + 7 * d) % NNAMES : -1);
+    }
+}
+
+// ---------------- addresses (SF style): every house on a street line gets a unique number on that street's name ------
+// The street = the edge the house fronts (its name index ESN is the one on the corner blades). Numbers rise along the
+// street line's canonical direction; each block adds 100 (block ordinal counted along the same side), odd numbers on
+// one side, even on the other; within a block face +2 per house in order. A per-street base (100..1900) so numbers
+// look like 1247. Output: one point per house in group addr_pts (i@lot_id, i@house_number, i@street_idx), at its P.
+{
+    int NH = len(HP);
+    int hedge[]; float hs[];
+    for (int h = 0; h < NH; h++) {
+        vector M = HP[h] + HX[h] * (HW[h] * 0.5) + HF[h] * HSB[h];   // middle of the lot front
+        int best = -1; float bd = 1.5;
+        for (int i = 0; i < NE; i++) {
+            if (dot(HF[h], EN[i]) < 0.9) continue;
+            vector v = M - EA[i]; v.y = 0;
+            float L = distance(EA[i], EB[i]), u = dot(v, normalize(EB[i] - EA[i])), d = abs(dot(v, EN[i]));
+            if (u < -1.0 || u > L + 1.0 || d >= bd) continue;
+            bd = d; best = i;
+        }
+        append(hedge, best); append(hs, best >= 0 ? dot(M, ECAN[best]) : 0.0);
+    }
+    for (int h = 0; h < NH; h++) {
+        int i = hedge[h];
+        if (i < 0 || ESN[i] < 0) continue;
+        vector perp = set(-ECAN[i].z, 0, ECAN[i].x);
+        int side = dot(EN[i], perp) > 0;                             // 1 = even side
+        float smid = dot((EA[i] + EB[i]) * 0.5, ECAN[i]);
+        int ord = 0;                                                 // blocks before this one on this side of the street
+        for (int j = 0; j < NE; j++) {
+            if (j == i || EKEY[j] != EKEY[i] || (dot(EN[j], perp) > 0) != side) continue;
+            if (dot((EA[j] + EB[j]) * 0.5, ECAN[i]) < smid - 1.0) ord++;
+        }
+        int rank = 0;                                                // houses before this one on this block face
+        for (int k = 0; k < NH; k++) if (k != h && hedge[k] == i && hs[k] < hs[h]) rank++;
+        int base = 1 + int(rand(EKEY[i] * 0.71 + SEED * 0.37 + 0.2) * 18);
+        int num = (base + ord) * 100 + 2 * (rank + 1) - (side ? 0 : 1);
+        int ap = addpoint(0, HP[h]);
+        setpointgroup(0, "addr_pts", ap, 1);
+        // the kerb face in front of the lot, where SF stencils the address (white patch, black digits): the nearest
+        // stretch of full-height kerb (no kerb cut) within 3 m of the lot's middle; face +n, x along the kerb (with its slope)
+        {
+            vector Mh = HP[h] + HX[h] * (HW[h] * 0.5);
+            vector ea = normalize(EB[i] - EA[i]);
+            float u0 = dot(Mh - EA[i], ea), Le = distance(EA[i], EB[i]);
+            int kok = 0; vector K = 0;
+            for (int tr = 0; tr < 13 && !kok; tr++) {
+                float u = u0 + (tr % 2 ? 1.0 : -1.0) * ((tr + 1) / 2) * 0.5;
+                if (u < 1.0 || u > Le - 1.0) continue;
+                K = EA[i] + ea * u + EN[i] * SWK;
+                if (near_drive(K - EN[i] * 0.3, 0.3, DPOS, DAX, DHALF)) continue;
+                kok = 1;
+            }
+            vector td = normalize(cross(UP, EN[i]));
+            float g0 = gh(K.x - td.x * 0.2, K.z - td.z * 0.2, hx, hz, hh, hr, tx, tz), g1 = gh(K.x + td.x * 0.2, K.z + td.z * 0.2, hx, hz, hh, hr, tx, tz);
+            vector xs = normalize(td + UP * ((g1 - g0) / 0.4)), ys = normalize(cross(EN[i], xs));
+            setpointattrib(0, "kerb_ok", ap, kok);
+            setpointattrib(0, "kerb_P", ap, set(K.x, gh(K.x, K.z, hx, hz, hh, hr, tx, tz) + KH * 0.5, K.z) + EN[i] * 0.008);
+            setpointattrib(0, "kerb_orient", ap, quaternion(set(xs, ys, EN[i])));
+        }
+        setpointattrib(0, "lot_id", ap, HLOT[h]); setpointattrib(0, "house_number", ap, num); setpointattrib(0, "street_idx", ap, ESN[i]);
+    }
+}
+
+vector RK[], RE[], RI[];        // kerb ramps under the tactile pads: centre on the kerb line, along the kerb, inward
+float RLEN = 1.8, RHW = 0.6, RFL = 0.6;   // ramp run (1:12 for a 15 cm kerb), flat half-width (the pad), side flares
 for (int i = 0; i < NE; i++) {
     vector a = EA[i], b = EB[i], n = EN[i];
     float L = distance(a, b);
@@ -220,19 +555,98 @@ for (int i = 0; i < NE; i++) {
                 int pr = dquad(p0, p1, p1 + n * 0.6, p0 + n * 0.6, 0.012, hx, hz, hh, hr, tx, tz);
                 paint(pr, "markings", {0.9, 0.9, 0.88});
             }
+            // tactile warning pads (yellow truncated domes) on the kerb at both ends of the crosswalk, +z to the road
+            if (chi("tactile_pads") > 0) {
+                float sm = s0 + (SWK - 0.6) * 0.5;
+                // each pad lies at the foot of a kerb ramp (sidewalk lowered to the road at the kerb, see the end)
+                vector ends[] = array(a + e * sm + n * (SWK - 0.3), a + e * sm + n * (D - SWK + 0.3));
+                vector zds[] = array(n, -n);
+                // the far end only where it lands within 2.5 m of the facing block's corner (sf_streets meshes the
+                // sidewalk finely there; at a T-junction it lands mid-block: no ramp, no pad)
+                int far_ok = 0;
+                vector F = a + e * sm + n * D;
+                for (int j = 0; j < NE && !far_ok; j++) {
+                    if (j == i) continue;
+                    float Lj = distance(EA[j], EB[j]);
+                    vector ej = (EB[j] - EA[j]) / max(Lj, 0.01);
+                    float sj = dot(F - EA[j], ej);
+                    if (abs(dot(F - EA[j], EN[j])) < 1.0 && sj > -SWK - 0.5 && sj < Lj + SWK + 0.5 && (sj < 2.5 || sj > Lj - 2.5)) far_ok = 1;
+                }
+                for (int q = 0; q < 2; q++) {
+                    if (q == 1 && !far_ok) continue;
+                    vector X = ends[q], zd = zds[q], xd = normalize(cross(UP, zd));
+                    append(RK, X + zd * 0.3); append(RE, e); append(RI, -zd);
+                    float ry = KH * 0.3 / RLEN;                                   // ramp height under the pad centre
+                    int tp = addpoint(0, set(X.x, gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + ry + 0.001, X.z));
+                    setpointgroup(0, "paving_pts", tp, 1); setpointattrib(0, "prop_file", tp, "tactile_pad.bgeo.sc");
+                    vector4 rq = quaternion(atan(KH / RLEN), {1, 0, 0});           // tilted down toward the road with the ramp
+                    setpointattrib(0, "orient", tp, qmultiply(ground_q(X, xd, zd, 0.6, 0.3, hx, hz, hh, hr, tx, tz), rq));
+                }
+            }
+        }
+    }
+    // street names set into the sidewalk near both ends of the block face (old SF contractor stamps; ~30 % worn away),
+    // reading along the street, letter tops towards the buildings
+    if (ED[i] < 60 && L > 8 && chi("name_stamps") > 0) {
+        float ss[] = array(1.6, L - 1.6);
+        for (int q = 0; q < 2; q++) {
+            if (rr(SEED, i * 29 + q * 7 + 5) < 0.3) continue;
+            vector X = a + e * ss[q] + n * (SWK - 1.0);
+            if (near_drive(X, 0.6, DPOS, DAX, DHALF) || near_drive(X, 0.3, SPOS, SAX, SHALF)) continue;
+            vector zd = n, xd = normalize(cross(UP, zd));
+            int sp = addpoint(0, set(X.x, gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH, X.z));
+            setpointgroup(0, "paving_pts", sp, 1); setpointattrib(0, "prop_file", sp, sprintf("stamp_%d.bgeo.sc", ESN[i]));
+            setpointattrib(0, "orient", sp, ground_q(X, xd, zd, 0.25, 0.1, hx, hz, hh, hr, tx, tz));
         }
     }
     // fire hydrant near the start corner, at the kerb
     if (L > 30) {
         for (int tries = 0; tries < 6; tries++) {
             vector X = a + e * (4.5 + tries * 1.7) + n * (SWK - 0.45);
-            if (near_drive(X, 0.8, DPOS, DAX, DHALF) || near_drive(X, 0.3, SPOS, SAX, SHALF) || near_any(X, 1.5, LP)) continue;
+            if (near_drive(X, 0.8, DPOS, DAX, DHALF) || near_drive(X, STOOP_CLR, SPOS, SAX, SHALF) || near_any(X, 1.5, LP)) continue;
             int hp = addpoint(0, set(X.x, gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH, X.z));
             setpointgroup(0, "hydrant_pts", hp, 1);
             setpointattrib(0, "prop_file", hp, sprintf("hydrant_%d.bgeo.sc", int(rr(SEED, i * 7 + 3) * 2)));
             setpointattrib(0, "orient", hp, quaternion(set(normalize(cross(UP, n)), UP, n)));
             append(HYD, X);
             break;
+        }
+    }
+    // SF corner: stop sign facing the traffic that has to stop (right-hand traffic: the lane along this kerb runs
+    // along t, so it stops at the corner t points to), green name blades on top (this street + the cross street)
+    if (ED[i] < 60 && L > 12 && NNAMES > 0) {
+        vector t = normalize(cross(n, UP));
+        int atb = dot(t, e) > 0;
+        int cross_i = atb ? next_edge(i, EBK, NE) : prev_edge(i, EBK, NE);
+        for (int tries = 0; tries < 5; tries++) {
+            float sc = atb ? L - 0.8 - tries * 0.6 : 0.8 + tries * 0.6;
+            vector X = a + e * sc + n * (SWK - 0.45);
+            if (near_drive(X, 0.5, DPOS, DAX, DHALF) || near_drive(X, 0.4, SPOS, SAX, SHALF) || near_any(X, 1.0, LP) || near_any(X, 1.0, HYD)) continue;   // stop signs: corner first (0.4 m)
+            float y0 = gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH;
+            vector f = -t;
+            int sp = addpoint(0, set(X.x, y0, X.z));
+            setpointgroup(0, "sign_pts", sp, 1); setpointattrib(0, "prop_file", sp, "stop_sign.bgeo.sc");
+            setpointattrib(0, "orient", sp, quaternion(set(normalize(cross(UP, f)), UP, f)));
+            vector e2 = normalize(EB[cross_i] - EA[cross_i]);
+            int n1 = ESN[i], n2 = ESN[cross_i]; if (n2 == n1) n2 = (n2 + 1) % NNAMES;
+            vector dirs[] = array(e, e2); int nms[] = array(n1, n2); float ys[] = array(3.0, 2.84);
+            for (int q = 0; q < 2; q++) {
+                vector bx = dirs[q], bz = normalize(cross(bx, UP));
+                int bp = addpoint(0, set(X.x, y0 + ys[q], X.z));
+                setpointgroup(0, "sign_pts", bp, 1); setpointattrib(0, "prop_file", bp, sprintf("blade_%d.bgeo.sc", nms[q]));
+                setpointattrib(0, "orient", bp, quaternion(set(bx, UP, bz)));
+            }
+            append(SIGNS, X);
+            break;
+        }
+    }
+    // red kerbs (no stopping): the first / last 5 m at the corners and 1.5 m either side of a hydrant; painted on the
+    // kerb top and face, in 1 m pieces so they follow the hill, never across a driveway kerb cut
+    if (ED[i] < 60) {
+        float zs[] = array(0.0, 5.0, L - 5.0, L);
+        foreach (vector H; HYD) { float sh = dot(H - a, e); if (sh > 0 && sh < L && abs(dot(H - a, n) - (SWK - 0.45)) < 0.5) { append(zs, sh - 1.5); append(zs, sh + 1.5); } }
+        for (int z = 0; z + 1 < len(zs); z += 2) {
+            red_kerb(a, e, n, max(zs[z], 0.0), min(zs[z + 1], L), SWK, KH, hx, hz, hh, hr, tx, tz, DPOS, DAX, DHALF);
         }
     }
     // street trees in 1 m wells, about every 8 m
@@ -243,6 +657,12 @@ for (int i = 0; i < NE; i++) {
         int well = dquad(X - e * 0.5 - n * 0.5, X + e * 0.5 - n * 0.5, X + e * 0.5 + n * 0.5, X - e * 0.5 + n * 0.5, KH + 0.006, hx, hz, hh, hr, tx, tz);
         setprimgroup(0, "tree_well", well, 1); setprimattrib(0, "material", well, "soil");
         setprimattrib(0, "Cd", well, pow({0.24, 0.18, 0.13}, 2.2)); setprimattrib(0, "semantic_id", well, 13);
+        if (rr(SEED, i * 503 + int(s * 7)) < 0.75) {                  // grass + weeds round the trunk in ~3/4 of wells
+            int wp = addpoint(0, set(X.x, nb_height(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH + 0.006, X.z));   // plant_kit.py ph_well_<k>
+            setpointgroup(0, "furn_pts", wp, 1);
+            setpointattrib(0, "prop_file", wp, sprintf("ph_well_%d.usd", int(rr(SEED, i * 509 + int(s * 7)) * 3.999)));
+            setpointattrib(0, "orient", wp, quaternion(rr(SEED, i * 511 + int(s * 7)) * 2 * PI, UP));
+        }
         int tp = addpoint(0, set(X.x, gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH, X.z));
         setpointgroup(0, "street_trees", tp, 1);
         setpointattrib(0, "pscale", tp, 1.5 + 0.7 * rr(SEED, i * 307 + int(s)));
@@ -253,26 +673,267 @@ for (int i = 0; i < NE; i++) {
     if (CARD > 0) {
         vector t = normalize(cross(n, UP));                            // kerb on the car's right
         float s = 7.0 + 2.0 * rr(SEED, i * 503);
-        for (int k = 0; k < 60 && s < L - 7.0; k++) {
+        // steep blocks (SF: 22nd St, Noe Valley): cars park nose-in at 90 degrees on one side, if the road is wide enough
+        vector ga = a, gb = b; ga.y = gh(a.x, a.z, hx, hz, hh, hr, tx, tz); gb.y = gh(b.x, b.z, hx, hz, hh, hr, tx, tz);
+        float grade = abs(gb.y - ga.y) / max(L, 1.0);
+        int perp = grade > PERP_GRADE && dot(n, ref) > 0 && ED[i] < 60 && ED[i] - 2 * SWK > 12.5;
+        for (int k = 0; k < 60 && perp && s < L - 7.0; k++) {
             int kind = 0; float rk = rr(SEED, i * 601 + k);
             kind = rk < 0.4 ? 0 : (rk < 0.65 ? 1 : (rk < 0.9 ? 2 : 3));
             float cl = carL[kind];
+            if (NCM > 0) {
+                float acc = 0, pick = rk * cwsum; kind = NCM - 1;
+                for (int m = 0; m < NCM; m++) { acc += CMW[m]; if (pick < acc) { kind = m; break; } }
+                cl = CML[kind];
+            }
+            float pitch = 2.6;                                         // stall width
+            if (s + pitch > L - 7.0) break;
+            vector X = a + e * (s + pitch * 0.5) + n * (SWK + 0.35 + cl * 0.5);
+            vector Xk = a + e * (s + pitch * 0.5) + n * SWK;           // kerb point in front of the nose
+            if (rr(SEED, i * 701 + k) < CARD && !near_drive(Xk, pitch * 0.5 + 0.3, DPOS, DAX, DHALF) && !near_any(Xk, pitch * 0.5 + 1.5, HYD)) {
+                vector fw = -n;                                        // nose to the kerb
+                vector pf = X + fw * 1.4, pb = X - fw * 1.4, pl = X + e * 0.8, pr2 = X - e * 0.8;
+                pf.y = gh(pf.x, pf.z, hx, hz, hh, hr, tx, tz); pb.y = gh(pb.x, pb.z, hx, hz, hh, hr, tx, tz);
+                pl.y = gh(pl.x, pl.z, hx, hz, hh, hr, tx, tz); pr2.y = gh(pr2.x, pr2.z, hx, hz, hh, hr, tx, tz);
+                vector t3 = normalize(pf - pb), s3 = normalize(pl - pr2);  // car sits on the cross-slope too
+                vector n3 = normalize(cross(t3, s3)); if (n3.y < 0) n3 = -n3;
+                vector b3 = normalize(cross(t3, n3));
+                int cp = addpoint(0, set(X.x, (pf.y + pb.y + pl.y + pr2.y) * 0.25 - 0.02, X.z));   // road mesh is 2 cm below the terrain
+                setpointgroup(0, "car_pts", cp, 1); setpointattrib(0, "perp_parked", cp, 1);
+                append(CAR_PT, cp); append(CAR_E, i); append(CAR_S, s + pitch * 0.5); append(CAR_H, pitch * 0.5);
+                setpointattrib(0, "orient", cp, quaternion(set(t3, n3, b3)));
+                setpointattrib(0, "prop_file", cp, NCM > 0 ? sprintf("car_m%d_c%d.bgeo.sc", kind, int(rr(SEED, i * 809 + k) * NSLOT))
+                                                           : sprintf("car_k%d_c%d.bgeo.sc", kind, int(rr(SEED, i * 809 + k) * 6)));
+                nperp++;
+            }
+            s += pitch;
+        }
+        for (int k = 0; k < 60 && !perp && s < L - 7.0; k++) {
+            int kind = 0; float rk = rr(SEED, i * 601 + k);
+            kind = rk < 0.4 ? 0 : (rk < 0.65 ? 1 : (rk < 0.9 ? 2 : 3));
+            float cl = carL[kind];
+            if (NCM > 0) {                                             // weighted pick of a library model
+                float acc = 0, pick = rk * cwsum; kind = NCM - 1;
+                for (int m = 0; m < NCM; m++) { acc += CMW[m]; if (pick < acc) { kind = m; break; } }
+                cl = CML[kind];
+            }
             if (s + cl > L - 7.0) break;
             vector X = a + e * (s + cl * 0.5) + n * (SWK + 1.05);
             if (rr(SEED, i * 701 + k) < CARD && !near_drive(X, cl * 0.5 + 0.3, DPOS, DAX, DHALF) && !near_any(X, cl * 0.5 + 1.5, HYD)) {
                 // follow the hill: forward along the slope
-                vector pf = X + t * 1.4, pb = X - t * 1.4;
+                vector pf = X + t * 1.4, pb = X - t * 1.4, pl = X + n * 0.8, pr2 = X - n * 0.8;   // wheelbase / track
                 pf.y = gh(pf.x, pf.z, hx, hz, hh, hr, tx, tz); pb.y = gh(pb.x, pb.z, hx, hz, hh, hr, tx, tz);
-                vector t3 = normalize(pf - pb), b3 = normalize(cross(t3, UP)), n3 = cross(b3, t3);
-                int cp = addpoint(0, set(X.x, (pf.y + pb.y) * 0.5, X.z));
+                pl.y = gh(pl.x, pl.z, hx, hz, hh, hr, tx, tz); pr2.y = gh(pr2.x, pr2.z, hx, hz, hh, hr, tx, tz);
+                vector t3 = normalize(pf - pb), s3 = normalize(pl - pr2);  // the road also slopes across (hillside)
+                vector n3 = normalize(cross(t3, s3)); if (n3.y < 0) n3 = -n3;
+                vector b3 = normalize(cross(t3, n3));
+                int cp = addpoint(0, set(X.x, (pf.y + pb.y + pl.y + pr2.y) * 0.25 - 0.02, X.z));   // road mesh is 2 cm below the terrain
                 setpointgroup(0, "car_pts", cp, 1);
+                append(CAR_PT, cp); append(CAR_E, i); append(CAR_S, s + cl * 0.5); append(CAR_H, cl * 0.5);
                 setpointattrib(0, "orient", cp, quaternion(set(t3, n3, b3)));
-                setpointattrib(0, "prop_file", cp, sprintf("car_k%d_c%d.bgeo.sc", kind, int(rr(SEED, i * 809 + k) * 6)));
+                setpointattrib(0, "prop_file", cp, NCM > 0 ? sprintf("car_m%d_c%d.bgeo.sc", kind, int(rr(SEED, i * 809 + k) * NSLOT))
+                                                           : sprintf("car_k%d_c%d.bgeo.sc", kind, int(rr(SEED, i * 809 + k) * 6)));
                 s += cl + 0.9 + 1.6 * rr(SEED, i * 907 + k);
             } else {
                 s += 2.5;
             }
         }
+    }
+}
+
+setdetailattrib(0, "perp_parked_cars", nperp);
+
+// ---------------- utility poles + overhead wires (SF: wood poles along one side of each street) ----------------
+// pole_kit.py -> library/props/utility_pole_<v>.bgeo.sc; attachment heights below match its poles.json.
+// Poles ~pole_spacing apart at the kerb, clear of driveways, stoops, lamps, hydrants, trees, signs. Between consecutive
+// poles: 3 power conductors (crossarm), the house secondary (rack) and a black comm cable. Every house within 28 m
+// of a pole gets a service drop from the pole's rack to its facade (so the wires also cross the street, as in SF).
+int NPV = chi("pole_files");
+float PSP = chf("pole_spacing");
+vector POLES[], SECP[];
+float PWX[] = array(-1.05, -0.40, 1.05);
+if (NPV > 0 && PSP > 0) {
+    for (int i = 0; i < NE; i++) {
+        if (!(ED[i] < 60) || dot(EN[i], ref) > 0) continue;          // the OTHER side from the centre-line edge: one per street
+        vector a = EA[i], b = EB[i], n = EN[i];
+        float L = distance(a, b);
+        if (L < 20) continue;
+        vector e = normalize(b - a), xe = normalize(cross(UP, n));    // pole frame: x along the street, z to the road
+        int np = max(2, int(rint((L - 8.0) / PSP)) + 1);
+        float step = (L - 8.0) / (np - 1);
+        int have = 0;
+        vector pp[], ps, pc;                                           // previous pole's power / secondary / comm points
+        for (int k = 0; k < np; k++) {
+            int ok = 0; vector X = 0;
+            for (int tries = 0; tries < 9 && !ok; tries++) {
+                float s = 4.0 + k * step + (tries % 2 ? 1.0 : -1.0) * 0.8 * ((tries + 1) / 2);
+                if (s < 2.5 || s > L - 2.5) continue;
+                X = a + e * s + n * (SWK - 0.35);
+                if (near_drive(X, 0.6, DPOS, DAX, DHALF) || near_drive(X, STOOP_CLR, SPOS, SAX, SHALF) || near_any(X, 2.0, LP) ||
+                    near_any(X, 1.2, HYD) || near_any(X, 1.5, TREES) || near_any(X, 1.5, SIGNS)) continue;
+                ok = 1;
+            }
+            if (!ok) { have = 0; continue; }                          // no pole here: the line breaks (no span through it)
+            vector X0 = set(X.x, gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH, X.z);
+            int v = rr(SEED, i * 1301 + k) < 0.3 ? 1 : 0;
+            v = min(v, NPV - 1);
+            int pp_ = addpoint(0, X0);
+            setpointgroup(0, "pole_pts", pp_, 1); setpointattrib(0, "prop_file", pp_, sprintf("utility_pole_%d.bgeo.sc", v));
+            setpointattrib(0, "orient", pp_, quaternion(set(xe, UP, n)));
+            vector cp[];
+            foreach (float wx; PWX) append(cp, X0 + xe * wx + UP * 10.77);
+            vector cs = X0 + UP * 8.45 + n * 0.2, cc = X0 + UP * 6.6 - n * 0.18;
+            if (have) {
+                float span = distance(X0, pp[0] - UP * 10.77);
+                // keep each conductor on its own insulator side whichever way the poles face (xe is the same along an edge)
+                for (int w = 0; w < 3; w++) wire(pp[w], cp[w], 0.012 * span, 0.008, "metal", {0.52, 0.52, 0.50}, "wires", 25);
+                wire(ps, cs, 0.02 * span, 0.014, "roof", {0.05, 0.05, 0.05}, "wires", 25);
+                wire(pc, cc, 0.025 * span, 0.018, "roof", {0.04, 0.04, 0.04}, "wires", 25);
+            }
+            pp = cp; ps = cs; pc = cc; have = 1;
+            append(POLES, X); append(SECP, cs);
+        }
+    }
+    // service drops: each house to its nearest pole (if within 28 m), pole rack -> facade at 5.2 m, near the pole's side
+    for (int h = 0; h < len(HP) && len(POLES) > 0; h++) {
+        vector P = HP[h], hxa = HX[h], f = HF[h];
+        vector mid = P + hxa * (HW[h] * 0.5);
+        if (rr(SEED, 7100 + h) > 0.85) continue;
+        int best = -1; float bd = 28.0; vector B = 0;
+        for (int p = 0; p < len(POLES); p++) {
+            vector dv = POLES[p] - mid; dv.y = 0; float dd = length(dv);
+            if (dd >= bd) continue;
+            float u = dot(POLES[p] - P, hxa) > HW[h] * 0.5 ? HW[h] - 0.35 : 0.35;
+            vector Bp = P + hxa * u + f * 0.08 + UP * 5.2, w = SECP[p] - Bp;
+            // steep enough to leave the facade: no drop running along the front past the neighbours' bays
+            if (abs(dot(w, hxa)) > 1.6 * abs(dot(w, f)) + 1.0 || dot(w, f) < 1.0) continue;
+            bd = dd; best = p; B = Bp;
+        }
+        if (best < 0) continue;
+        wire(SECP[best], B, 0.025 * distance(SECP[best], B), 0.007, "roof", {0.05, 0.05, 0.05}, "wires", 25);
+    }
+}
+
+// ---------------- Muni: a trolley-bus line along the seed's main (longest) street ----------------
+// Overhead: steel poles at both kerbs every ~30 m, a span wire across at 6.6 m, two contact wires over each lane at 5.8 m
+// above the road (group trolley_wires, class trolley_wire 29), carried straight on 10 m past each block end so the runs
+// of consecutive blocks meet over the crossing. Stops: one per block side near the end its lane runs to (Muni flag pole
+// muni_stop_<route>, sign_pts) with an 18 m red bus zone on the kerb.
+string MR[] = split(chs("muni_routes"));
+vector MSTOP[];
+int nbus = 0;
+if (len(MR) > 0 && chi("trolley") > 0) {
+    int ks[]; float kl[];
+    for (int i = 0; i < NE; i++) {
+        if (!(ED[i] < 60)) continue;
+        int d = find(ks, EKEY[i]);
+        if (d < 0) { append(ks, EKEY[i]); append(kl, 0.0); d = len(ks) - 1; }
+        kl[d] += distance(EA[i], EB[i]);
+    }
+    int mk = 0, have_mk = 0; float ml = 0;                       // street keys can be negative: track 'found' apart
+    for (int d = 0; d < len(ks); d++) if (kl[d] > ml) { ml = kl[d]; mk = ks[d]; have_mk = 1; }
+    string route = MR[int(rand(SEED * 0.917 + 0.3) * len(MR)) % len(MR)];
+    setdetailattrib(0, "muni_route", route); setdetailattrib(0, "muni_street_idx", -1); setdetailattrib(0, "bus_zone_cars_removed", 0);
+    for (int i = 0; i < NE && have_mk; i++) {
+        if (EKEY[i] != mk || !(ED[i] < 60)) continue;
+        setdetailattrib(0, "muni_street_idx", ESN[i]);
+        vector a = EA[i], b = EB[i], n = EN[i], e = normalize(b - a), t = normalize(cross(n, UP));
+        float L = distance(a, b), D = ED[i], road = D - 2 * SWK;
+        if (L < 30) continue;
+        // stop: near the block end this kerb's lane runs to, flag facing the oncoming bus
+        int atb = dot(t, e) > 0;
+        for (int tries = 0; tries < 8; tries++) {
+            float sc = atb ? L - 14.0 - tries * 1.5 : 14.0 + tries * 1.5;
+            vector X = a + e * sc + n * (SWK - 0.45);
+            if (near_drive(X, 0.6, DPOS, DAX, DHALF) || near_drive(X, STOOP_CLR, SPOS, SAX, SHALF) || near_any(X, 1.5, LP) ||
+                near_any(X, 1.2, HYD) || near_any(X, 1.2, TREES) || near_any(X, 1.5, SIGNS) || near_any(X, 1.2, POLES)) continue;
+            vector f = -t;
+            int mp = addpoint(0, set(X.x, gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH, X.z));
+            setpointgroup(0, "sign_pts", mp, 1); setpointattrib(0, "prop_file", mp, sprintf("muni_stop_%s.bgeo.sc", route));
+            setpointattrib(0, "orient", mp, quaternion(set(normalize(cross(UP, f)), UP, f)));
+            append(MSTOP, X);
+            float z0 = atb ? sc - 16.0 : sc - 2.0;                     // the bus pulls in before the flag
+            red_kerb(a, e, n, max(z0, 0.0), min(z0 + 18.0, L), SWK, KH, hx, hz, hh, hr, tx, tz, DPOS, DAX, DHALF);
+            for (int c = 0; c < len(CAR_PT); c++)                      // no parking in the bus zone
+                if (CAR_E[c] == i && CAR_S[c] + CAR_H[c] > z0 && CAR_S[c] - CAR_H[c] < z0 + 18.0) {
+                    setpointgroup(0, "car_pts", CAR_PT[c], 0); removepoint(0, CAR_PT[c]); nbus++;
+                }
+            setdetailattrib(0, "bus_zone_cars_removed", nbus);
+            break;
+        }
+        // parking meters: the main street is the commercial strip; one per ~6.5 m of kerb, facing the road
+        for (float sm = 8.0; sm < L - 8.0; sm += 6.5) {
+            vector X = a + e * sm + n * (SWK - 0.4);
+            if (near_drive(X, 0.4, DPOS, DAX, DHALF) || near_drive(X, STOOP_CLR, SPOS, SAX, SHALF) || near_any(X, 1.0, LP) || near_any(X, 1.0, HYD) ||
+                near_any(X, 1.0, TREES) || near_any(X, 1.2, SIGNS) || near_any(X, 1.0, POLES) || near_any(X, 1.5, MSTOP)) continue;
+            int mp2 = addpoint(0, set(X.x, gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH, X.z));
+            setpointgroup(0, "furn_pts", mp2, 1); setpointattrib(0, "prop_file", mp2, "parking_meter.bgeo.sc");
+            setpointattrib(0, "orient", mp2, quaternion(set(normalize(cross(UP, n)), UP, n)));
+            append(MSTOP, X);
+        }
+        if (dot(n, ref) <= 0) continue;                               // overhead: from one side of each street only
+        int nsup = max(1, int(rint((L - 6.0) / 30.0)));
+        float step = (L - 6.0) / nsup;
+        vector prev[]; int have = 0;
+        float offs[] = array(D * 0.5 - road * 0.25 - 0.3, D * 0.5 - road * 0.25 + 0.3, D * 0.5 + road * 0.25 - 0.3, D * 0.5 + road * 0.25 + 0.3);
+        for (int k = 0; k <= nsup; k++) {
+            float s0 = 3.0 + k * step;
+            // each kerb finds its own free spot within +-4 m (SF lots are mostly kerb cuts: requiring both at the same s
+            // failed 2 in 3); the span wire may run a little skewed, as real ones do
+            float ds[] = array(SWK - 0.35, D - SWK + 0.35), sfound[];
+            for (int side = 0; side < 2; side++) {
+                for (int tries = 0; tries < 17; tries++) {
+                    float sv = s0 + (tries % 2 ? 1.0 : -1.0) * ((tries + 1) / 2) * 0.5;
+                    if (sv < 1.0 || sv > L - 1.0) continue;
+                    vector Q = a + e * sv + n * ds[side];
+                    if (near_drive(Q, -0.4, DPOS, DAX, DHALF) || near_drive(Q, STOOP_CLR, SPOS, SAX, SHALF) || near_any(Q, 1.0, LP) ||
+                        near_any(Q, 1.0, HYD) || near_any(Q, 0.9, TREES) || near_any(Q, 1.0, SIGNS) || near_any(Q, 1.0, POLES) || near_any(Q, 1.0, MSTOP)) continue;
+                    append(sfound, sv); break;
+                }
+            }
+            if (len(sfound) < 2) { setdetailattrib(0, "trolley_missed", 1, "add"); continue; }   // no support here: wires span on
+            float sv = (sfound[0] + sfound[1]) * 0.5;
+            vector cur[], pz[];
+            for (int side = 0; side < 2; side++) {
+                vector Q = a + e * sfound[side] + n * ds[side];
+                vector Q0 = set(Q.x, gh(Q.x, Q.z, hx, hz, hh, hr, tx, tz) + KH, Q.z);
+                int tp = addpoint(0, Q0);
+                setpointgroup(0, "pole_pts", tp, 1); setpointattrib(0, "prop_file", tp, "trolley_pole.bgeo.sc");
+                vector fz = side == 0 ? n : -n;
+                setpointattrib(0, "orient", tp, quaternion(set(normalize(cross(UP, fz)), UP, fz)));
+                append(pz, Q0 + UP * 6.6); append(POLES, Q);
+            }
+            wire(pz[0], pz[1], 0.25, 0.008, "metal", {0.30, 0.30, 0.30}, "trolley_wires", 29);
+            foreach (float o; offs) { vector W = a + e * sv + n * o; append(cur, set(W.x, gh(W.x, W.z, hx, hz, hh, hr, tx, tz) + 5.8, W.z)); }
+            if (!have) {                                               // run on back over the crossing
+                for (int w = 0; w < 4; w++) { vector W = a + e * -10.0 + n * offs[w]; wire(set(W.x, gh(W.x, W.z, hx, hz, hh, hr, tx, tz) + 5.8, W.z), cur[w], 0.1, 0.007, "metal", {0.32, 0.22, 0.16}, "trolley_wires", 29); }
+            } else {
+                for (int w = 0; w < 4; w++) wire(prev[w], cur[w], 0.12, 0.007, "metal", {0.32, 0.22, 0.16}, "trolley_wires", 29);
+            }
+            prev = cur; have = 1; setdetailattrib(0, "trolley_supports", 1, "add");
+        }
+        if (have) for (int w = 0; w < 4; w++) { vector W = a + e * (L + 10.0) + n * offs[w]; wire(prev[w], set(W.x, gh(W.x, W.z, hx, hz, hh, hr, tx, tz) + 5.8, W.z), 0.1, 0.007, "metal", {0.32, 0.22, 0.16}, "trolley_wires", 29); }
+    }
+}
+
+// ---------------- street-cleaning signs: one mid-block on each block side that faces a street ----------------
+int NSW = chi("sweep_signs");
+for (int i = 0; i < NE && NSW > 0; i++) {
+    if (!(ED[i] < 60)) continue;
+    vector a = EA[i], b = EB[i], n = EN[i], e = normalize(b - a);
+    float L = distance(a, b);
+    if (L < 25) continue;
+    for (int tries = 0; tries < 21; tries++) {
+        float sv = L * 0.5 + (tries % 2 ? 1.0 : -1.0) * ((tries + 1) / 2) * 0.8;
+        vector X = a + e * sv + n * (SWK - 0.45);
+        if (near_drive(X, 0.4, DPOS, DAX, DHALF) || near_drive(X, STOOP_CLR, SPOS, SAX, SHALF) || near_any(X, 1.2, LP) || near_any(X, 1.0, HYD) ||
+            near_any(X, 1.0, TREES) || near_any(X, 2.0, SIGNS) || near_any(X, 1.2, POLES) || near_any(X, 1.2, MSTOP)) continue;
+        vector f = normalize(cross(n, UP));
+        int sp = addpoint(0, set(X.x, gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH, X.z));
+        setpointgroup(0, "sign_pts", sp, 1); setpointattrib(0, "prop_file", sp, sprintf("sweep_sign_%d.bgeo.sc", int(rr(SEED, i * 1601 + 7) * NSW) % NSW));
+        setpointattrib(0, "orient", sp, quaternion(set(normalize(cross(UP, f)), UP, f)));
+        append(SIGNS, X);
+        break;
     }
 }
 
@@ -285,14 +946,143 @@ for (int h = 0; h < len(HP); h++) {
         float u = 1.2 + (HW[h] - 2.4) * rr(SEED, 5100 + h * 11 + tries);
         if (HG1[h] > HG0[h] && u > HG0[h] - F - 1.2 && u < HG1[h] + F + 1.2) continue;
         vector X = fm0 + hxa * u + f * (SWK - 0.55);
-        if (near_drive(X, 1.0, SPOS, SAX, SHALF) || near_any(X, 1.6, TREES) || near_any(X, 1.5, LP) || near_any(X, 1.5, HYD)) continue;
-        int bp = addpoint(0, set(X.x, gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH, X.z));
+        if (near_drive(X, 1.0, SPOS, SAX, SHALF) || near_any(X, 1.6, TREES) || near_any(X, 1.5, LP) || near_any(X, 1.5, HYD) || near_any(X, 1.2, POLES) || near_any(X, 1.2, MSTOP) || near_any(X, 1.2, SIGNS)) continue;
+        int bp = addpoint(0, set(X.x, foot_min(X, hxa, f, 0.95, 0.37, hx, hz, hh, hr, tx, tz) + KH, X.z));
         setpointgroup(0, "bin_pts", bp, 1);
         setpointattrib(0, "prop_file", bp, "bins.bgeo.sc");
         setpointattrib(0, "orient", bp, quaternion(set(hxa, UP, f)));
         break;
     }
 }
+
+// ---------------- front planters and little free libraries against the property line ----------------
+// street_kit.py -> planter_<k> (1.2-1.6 m long, 0.45 m deep) and little_library_<c> (0.6 m, on a post). Planters in front
+// of ~30% of houses (one or two, either side of the stoop), a little free library at ~5%. Kept clear of the garage, the
+// stoop (1 m) and anything already on the sidewalk; the robot loop runs 1.6 m out, these reach 0.5 m.
+vector PLANT[];
+for (int h = 0; h < len(HP); h++) {
+    vector P = HP[h], hxa = HX[h], f = HF[h];
+    vector fm0 = P + f * HSB[h];
+    int want = rr(SEED, 5300 + h) < 0.3 ? (rr(SEED, 5301 + h) < 0.4 ? 2 : 1) : 0;
+    int lfl = rr(SEED, 5302 + h) < 0.05;
+    for (int k = 0; k < want + lfl; k++) {
+        int is_lfl = k == want;
+        for (int tries = 0; tries < 10; tries++) {
+            float hl = is_lfl ? 0.35 : 0.85;
+            float u = hl + 0.15 + (HW[h] - 2 * hl - 0.3) * rr(SEED, 5400 + h * 23 + k * 7 + tries);
+            if (HG1[h] > HG0[h] && u > HG0[h] - F - hl - 0.3 && u < HG1[h] + F + hl + 0.3) continue;
+            vector X = fm0 + hxa * u + f * (is_lfl ? 0.35 : 0.4);            // planters up to 0.7 m deep
+            if (near_drive(X, hl + 0.6, SPOS, SAX, SHALF) || near_any(X, 1.3, TREES) || near_any(X, 1.0, LP) || near_any(X, 1.2, HYD)
+                || near_any(X, 1.0, POLES) || near_any(X, 1.0, SIGNS) || near_any(X, 2 * hl + 0.4, PLANT)) continue;
+            int pp = addpoint(0, set(X.x, foot_min(X, hxa, f, hl, 0.35, hx, hz, hh, hr, tx, tz) + KH, X.z));
+            setpointgroup(0, "furn_pts", pp, 1);
+            setpointattrib(0, "prop_file", pp, is_lfl ? sprintf("little_library_%d.bgeo.sc", int(rr(SEED, 5500 + h) * 3.999))
+                                                      : sprintf("ph_planter_%d.usd", int(rr(SEED, 5600 + h * 5 + k) * 4.999)));   // plant_kit.py (CC0 scans)
+            setpointattrib(0, "orient", pp, quaternion(set(hxa, UP, f)));
+            append(PLANT, X);
+            break;
+        }
+    }
+}
+
+
+// ---------------- parks: a path loop 4 m in from the edge + one cross path, trees, benches along the loop ----------------
+// (SF neighbourhood parks: lawn, a ring path, big trees in clumps, green benches facing the path.) Trees go to group
+// park_trees (pscale = crown radius, tree_h, tree_seed; the export picks any species, like garden trees).
+int npark_trees = 0, nbench = 0;
+for (int pr = 0; pr < nprimitives(0) && pr < 20000; pr++) {
+    if (!inprimgroup(0, "parks", pr)) continue;
+    int pts[] = primpoints(0, pr);
+    vector edge[];
+    foreach (int p; pts) { vector P = point(0, "P", p); append(edge, set(P.x, 0, P.z)); }
+    vector loop[] = offset_poly(edge, -4.0), inner[] = offset_poly(edge, -2.5);
+    int n = len(loop);
+    float minside = 1e9; for (int i = 0; i < n; i++) minside = min(minside, distance(loop[i], loop[(i + 1) % n]));
+    if (n < 3 || minside < 8.0) continue;                          // too small for paths
+    vector PA[], PB[];
+    for (int i = 0; i < n; i++) {
+        vector A = loop[i], B = loop[(i + 1) % n];
+        park_path(A, B, 2.0, hx, hz, hh, hr, tx, tz);
+        int cq = dquad(A + {-1, 0, -1}, A + {1, 0, -1}, A + {1, 0, 1}, A + {-1, 0, 1}, 0.031, hx, hz, hh, hr, tx, tz);   // corner
+        setprimgroup(0, "park_paths", cq, 1); setprimattrib(0, "material", cq, "concrete");
+        setprimattrib(0, "Cd", cq, pow({0.62, 0.57, 0.48}, 2.2)); setprimattrib(0, "semantic_id", cq, 12);
+        append(PA, A); append(PB, B);
+    }
+    // cross paths: from mid-edges to a small round plaza in the middle (two for a 4+ sided park, one for a triangle)
+    vector pc = 0; foreach (vector q; loop) pc += q; pc /= n;
+    float PLR = 3.5;                                                    // plaza radius
+    int nx = n >= 4 ? 4 : n;
+    for (int k = 0; k < nx; k++) {
+        int ie = (int(rr(SEED, 7000 + pr) * n) + k * n / nx) % n;
+        vector C0 = (loop[ie] + loop[(ie + 1) % n]) * 0.5, dir = normalize(pc - C0);
+        vector C1 = pc - dir * (PLR - 0.3);
+        park_path(C0, C1, 1.8, hx, hz, hh, hr, tx, tz); append(PA, C0); append(PB, C1);
+        float L = distance(C0, C1); vector side = set(-dir.z, 0, dir.x);
+        for (float u = 7.0; u < L - 4.0; u += 14.0) {                   // benches along the cross path, alternating sides
+            float sg = (int(u / 14.0) % 2) ? 1.0 : -1.0;
+            vector X = C0 + dir * u + side * (sg * 1.45), out = side * sg;
+            int bp = addpoint(0, set(X.x, foot_min(X, dir, out, 0.9, 0.25, hx, hz, hh, hr, tx, tz) - 0.02, X.z));
+            setpointgroup(0, "furn_pts", bp, 1); setpointattrib(0, "prop_file", bp, "park_bench.bgeo.sc");
+            setpointattrib(0, "orient", bp, quaternion(set(normalize(cross(UP, out)), UP, out)));
+            append(TREES, X); nbench++;
+        }
+    }
+    {                                                                   // the plaza: a 16-sided paved disc, benches round it
+        int NS = 16;
+        for (int k = 0; k < NS; k++) {
+            float a0 = 2 * PI * k / NS, a1 = 2 * PI * (k + 1) / NS;
+            vector q0 = pc + set(cos(a0), 0, sin(a0)) * PLR, q1 = pc + set(cos(a1), 0, sin(a1)) * PLR;
+            int q = dquad(pc, q1, q0, (pc + q0) * 0.5, 0.032, hx, hz, hh, hr, tx, tz);
+            setprimgroup(0, "park_paths", q, 1); setprimattrib(0, "material", q, "concrete");
+            setprimattrib(0, "Cd", q, pow({0.62, 0.57, 0.48}, 2.2)); setprimattrib(0, "semantic_id", q, 12);
+        }
+        for (int k = 0; k < 4; k++) {
+            float an = 2 * PI * (k + 0.5) / 4 + rr(SEED, 7050 + pr) * 0.3;
+            vector out = set(cos(an), 0, sin(an)), X = pc + out * (PLR + 0.9);
+            int bp = addpoint(0, set(X.x, foot_min(X, normalize(cross(UP, out)), out, 0.9, 0.25, hx, hz, hh, hr, tx, tz) - 0.02, X.z));
+            setpointgroup(0, "furn_pts", bp, 1); setpointattrib(0, "prop_file", bp, "park_bench.bgeo.sc");
+            setpointattrib(0, "orient", bp, quaternion(set(normalize(cross(UP, out)), UP, out)));
+            append(TREES, X); nbench++;
+        }
+        append(PA, pc); append(PB, pc + {0.01, 0, 0});                  // keep trees off the plaza (seg distance)
+    }
+    // benches: every ~20 m on the grass just outside the loop, facing the path
+    for (int i = 0; i < n; i++) {
+        vector A = loop[i], B = loop[(i + 1) % n], e = normalize(B - A);
+        vector c = 0; foreach (vector q; loop) c += q; c /= n;
+        vector out = set(-e.z, 0, e.x); if (dot(out, (A + B) * 0.5 - c) < 0) out = -out;
+        float L = distance(A, B);
+        for (float u = 6.0 + 6.0 * rr(SEED, 7100 + pr * 13 + i); u < L - 5.0; u += 18.0 + 8.0 * rr(SEED, 7200 + pr * 17 + i + int(u))) {
+            vector X = A + e * u + out * 1.45;
+            int bp = addpoint(0, set(X.x, foot_min(X, e, out, 0.9, 0.25, hx, hz, hh, hr, tx, tz) - 0.02, X.z));   // park ground is 2 cm below
+            setpointgroup(0, "furn_pts", bp, 1); setpointattrib(0, "prop_file", bp, "park_bench.bgeo.sc");
+            setpointattrib(0, "orient", bp, quaternion(set(normalize(cross(UP, out)), UP, out)));     // sits facing the path
+            append(TREES, X); nbench++;                                                               // (keeps trees off it)
+        }
+    }
+    // trees: clumps on the lawn, 2.5 m+ from paths and the edge, ~7 m apart
+    vector bb0 = edge[0], bb1 = edge[0]; foreach (vector q; edge) { bb0 = min(bb0, q); bb1 = max(bb1, q); }
+    float area = 0; for (int i = 0; i < len(edge); i++) { vector a = edge[i], b = edge[(i + 1) % len(edge)]; area += a.x * b.z - b.x * a.z; }
+    int want = int(abs(area) * 0.5 / 160.0);
+    vector PT[];
+    for (int k = 0; k < want * 6 && len(PT) < want && k < 3000; k++) {
+        vector X = set(fit01(rr(SEED, 7300 + pr * 4001 + k * 2), bb0.x, bb1.x), 0, fit01(rr(SEED, 7301 + pr * 4001 + k * 2), bb0.z, bb1.z));
+        int pos = 0, neg = 0;
+        for (int e2 = 0; e2 < len(inner); e2++) { vector a = inner[e2], b = inner[(e2 + 1) % len(inner)];
+            float cr = (b.x - a.x) * (X.z - a.z) - (b.z - a.z) * (X.x - a.x); if (cr > 0) pos = 1; else neg = 1; }
+        if (pos && neg) continue;
+        float dp = 1e9; for (int j = 0; j < len(PA); j++) dp = min(dp, seg_d(X, PA[j], PB[j]));
+        float cr = fit01(rr(SEED, 7302 + pr * 4001 + k), 2.2, 4.2);
+        if (dp < 1.2 + cr * 0.6 || distance(set(X.x, 0, X.z), set(pc.x, 0, pc.z)) < PLR + 2.0 + cr || near_any(X, 3.0 + cr, PT) || near_any(X, 2.5, TREES)) continue;
+        if (rr(SEED, 7303 + pr * 4001 + k) < 0.5 && len(PT) > 0 && !near_any(X, 14.0, PT)) continue;   // clumped, not even
+        int tp = addpoint(0, set(X.x, gh(X.x, X.z, hx, hz, hh, hr, tx, tz), X.z));
+        setpointgroup(0, "park_trees", tp, 1);
+        setpointattrib(0, "pscale", tp, cr); setpointattrib(0, "tree_h", tp, cr * fit01(rr(SEED, 7304 + pr * 4001 + k), 2.0, 2.8));
+        setpointattrib(0, "tree_seed", tp, SEED * 991 + pr * 37 + k);
+        append(PT, X); npark_trees++;
+    }
+}
+setdetailattrib(0, "park_trees", npark_trees); setdetailattrib(0, "park_benches", nbench);
 
 // ---------------- robot routes: one sidewalk loop per block, ~1.6 m in from the property line ----------------
 // (between the stoops, which reach up to 1.5 m into the sidewalk, and the tree wells / bins at the kerb, which keep
@@ -339,4 +1129,24 @@ for (int pr = 0; pr < nprimitives(0) && pr < 20000; pr++) {
     setprimgroup(0, "robot_route", rp, 1);
     setprimattrib(0, "route_id", rp, rid++);
     setprimattrib(0, "route_len", rp, total);
+}
+
+// ---------- kerb ramps: lower the sidewalk (and the robot routes on it) at every tactile pad ----------
+// At the kerb line the sidewalk meets the road; it climbs back at 1:12 over RLEN, full width RHW each side of the
+// crosswalk centre, with RFL side flares. Kerb tops go down with it; kerb bottoms stay. (sf_streets meshes the corner
+// slabs finely for this.)
+if (len(RK) > 0) {
+    int rpts[] = expandpointgroup(0, "swk_pts");
+    for (int pr = 0; pr < nprimitives(0); pr++)
+        if (inprimgroup(0, "robot_route", pr)) { int pp[] = primpoints(0, pr); foreach (int q; pp) append(rpts, q); }
+    string pgs[] = {"sign_pts", "pole_pts", "hydrant_pts", "bin_pts", "furn_pts"};     // props standing on a ramp go down too
+    foreach (string pg; pgs) { int pp[] = expandpointgroup(0, pg); foreach (int q; pp) append(rpts, q); }
+    int nr = 0;
+    foreach (int q; rpts) {
+        vector P = point(0, "P", q);
+        if (P.y < gh(P.x, P.z, hx, hz, hh, hr, tx, tz) + 0.02) continue;             // kerb bottoms
+        float dr = ramp_drop(P, RK, RE, RI, RLEN, RHW, RFL, KH);
+        if (dr > 0.001) { P.y -= dr; setpointattrib(0, "P", q, P); setpointattrib(0, "ramp_drop", q, dr); nr++; }
+    }
+    setdetailattrib(0, "kerb_ramps", len(RK)); setdetailattrib(0, "ramp_points", nr);
 }

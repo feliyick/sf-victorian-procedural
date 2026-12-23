@@ -35,7 +35,7 @@ PARMS = [
     ('hill_r_min', 'Hill Radius Min', 110.0, (20, 400), ''),
     ('hill_r_max', 'Hill Radius Max', 220.0, (20, 600), ''),
     ('tilt', 'Ground Tilt', 0.02, (0, 0.1), 'overall slope of the land'),
-    ('max_grade', 'Max Street Grade', 0.33, (0.05, 0.6), 'steeper blocks become hillside park (SF steepest ~ 31.5%)'),
+    ('max_grade', 'Max Street Grade', 0.30, (0.05, 0.6), 'steeper blocks become hillside park (SF steepest ~ 31.5%; houses on steep lots get a Grade Line: buried ground-floor windows become solid wall)'),
     ('contour_frac', 'Contour Road Height', 0.7, (0.1, 0.95), 'where the curving road rings the tallest hill'),
     ('park_chance', 'Park Chance', 0.06, (0, 0.5), 'random squares like Alamo Square'),
     ('lot_w_min', 'Lot Width Min', 6.4, (4, 20), 'SF standard lot is 25 ft = 7.6 m'),
@@ -47,10 +47,12 @@ PARMS = [
     ('car_density', 'Parked Cars', 0.65, (0, 1), 'chance each free parking space along a kerb has a car'),
     ('street_trees', 'Street Trees', 0.55, (0, 1), 'chance of a street tree (in a sidewalk well) every ~8 m'),
     ('bin_chance', 'Bins Out', 0.35, (0, 1), 'share of houses with their three bins out at the kerb'),
+    ('trolley', 'Muni Trolley Line', 1, (0, 1), 'a trolley-bus line (overhead wires + stops) along the longest street (0 = none)'),
+    ('pole_spacing', 'Utility Pole Spacing', 34.0, (0, 80), 'wood poles + overhead wires along one side of each street (0 = none)'),
     ('backdrop_r', 'Backdrop Radius', 2500.0, (0, 6000), 'terrain + far hills continue this far out (0 = no backdrop)'),
     ('city_r', 'Distant City Radius', 1400.0, (0, 5000), 'hazy row-house blocks continue grid A this far out'),
 ]
-INTS = {'seed', 'hills'}
+INTS = {'seed', 'hills', 'trolley'}
 
 hou.hipFile.clear(suppress_save_prompt=True)
 hou.hipFile.setName(a.out)
@@ -85,8 +87,12 @@ out = geo.createNode('null', 'OUT_PLAN'); out.setInput(0, lay)
 hp = geo.createNode('attribwrangle', 'house_points')         # where each library house goes
 hp.parm('class').set(0); hp.parm('snippet').set(open(os.path.join(HERE, 'house_points.vfl')).read())
 hp.setInput(0, out); hp.setInput(1, libsop)
-hptg = hp.parmTemplateGroup(); hptg.append(hou.FloatParmTemplate('sidewalk_w', 'sidewalk_w', 1)); hp.setParmTemplateGroup(hptg)
+hptg = hp.parmTemplateGroup()
+for nm in ('sidewalk_w', 'kerb_h'): hptg.append(hou.FloatParmTemplate(nm, nm, 1))
+hptg.append(hou.IntParmTemplate('corner_sides', 'corner_sides', 1, default_value=(1,)))   # exposed side walls get windows / bays
+hp.setParmTemplateGroup(hptg)
 hp.parm('sidewalk_w').setExpression('ch("../NB_CONTROLS/sidewalk_w")')    # camera targets sit on the sidewalk
+hp.parm('kerb_h').setExpression('ch("../NB_CONTROLS/kerb_h")')            # house bases sit on the sidewalk (ground + kerb)
 cc = geo.createNode('python', 'cam_check')                   # security cameras: re-mount any whose view a neighbour blocks
 cc.parm('python').set(open(os.path.join(HERE, 'cam_check.py')).read())
 cc.setInput(0, hp)
@@ -105,17 +111,52 @@ dress = geo.createNode('attribwrangle', 'street_dress')       # driveways, marki
 dress.parm('class').set(0); dress.parm('snippet').set(open(os.path.join(HERE, 'street_dress.vfl')).read())
 dress.setInput(0, strs); dress.setInput(1, hp); dress.setInput(2, libsop)
 dtg = dress.parmTemplateGroup()
-for nm in ('sidewalk_w', 'kerb_h', 'car_density', 'street_trees', 'bin_chance'): dtg.append(hou.FloatParmTemplate(nm, nm, 1))
+for nm in ('sidewalk_w', 'kerb_h', 'car_density', 'street_trees', 'bin_chance', 'pole_spacing'): dtg.append(hou.FloatParmTemplate(nm, nm, 1))
 dtg.append(hou.IntParmTemplate('seed', 'seed', 1))
+# realistic library cars (car_kit.py -> library/props/cars.json); without it street_dress keeps the procedural kit
+dtg.append(hou.StringParmTemplate('car_len', 'car_len', 1)); dtg.append(hou.StringParmTemplate('car_w', 'car_w', 1))
+dtg.append(hou.IntParmTemplate('car_slots', 'car_slots', 1))
+dtg.append(hou.IntParmTemplate('sign_names', 'sign_names', 1))   # corner signs (sign_kit.py); 0 = none
+dtg.append(hou.IntParmTemplate('pole_files', 'pole_files', 1))   # utility pole variants (pole_kit.py); 0 = none
+dtg.append(hou.StringParmTemplate('muni_routes', 'muni_routes', 1))   # Muni stop routes (sign_kit.py muni.json); "" = none
+dtg.append(hou.IntParmTemplate('trolley', 'trolley', 1))
+dtg.append(hou.IntParmTemplate('sweep_signs', 'sweep_signs', 1))   # street-cleaning sign variants (sign_kit.py); 0 = none
+dtg.append(hou.IntParmTemplate('tactile_pads', 'tactile_pads', 1))  # yellow dome pads at the crosswalk kerbs (sign_kit tactile_pad)
+dtg.append(hou.IntParmTemplate('name_stamps', 'name_stamps', 1))    # street names set in the corner sidewalk (sign_kit stamp_<n>)
 dress.setParmTemplateGroup(dtg)
-for nm in ('sidewalk_w', 'kerb_h', 'car_density', 'street_trees', 'bin_chance', 'seed'): dress.parm(nm).setExpression('ch("../NB_CONTROLS/%s")' % nm)
+_cj = os.path.join(HERE, 'library', 'props', 'cars.json')
+if os.path.exists(_cj):
+    _cars = json.load(open(_cj))
+    _ms = _cars.get('models') or []
+    if _ms and all(m and all(os.path.exists(os.path.join(HERE, 'library', 'props', f)) for f in m['files']) for m in _ms):
+        dress.parm('car_len').set(' '.join('%.3f' % m['length'] for m in _ms))
+        dress.parm('car_w').set(' '.join('%.3f' % m['weight'] for m in _ms))
+        dress.parm('car_slots').set(_cars.get('slots', 8))
+        print('library cars: %d models x %d paint / dirt slots' % (len(_ms), _cars.get('slots', 8)), flush=True)
+_sj = os.path.join(HERE, 'library', 'props', 'signs.json')
+if os.path.exists(_sj) and os.path.exists(os.path.join(HERE, 'library', 'props', 'stop_sign.bgeo.sc')):
+    dress.parm('sign_names').set(len(json.load(open(_sj))['names']))
+_mj = os.path.join(HERE, 'library', 'props', 'muni.json')
+if os.path.exists(_mj) and os.path.exists(os.path.join(HERE, 'library', 'props', 'trolley_pole.bgeo.sc')):
+    _mu = json.load(open(_mj))
+    if all(os.path.exists(os.path.join(HERE, 'library', 'props', f)) for f in _mu['files']):
+        dress.parm('muni_routes').set(' '.join(_mu['routes']))
+dress.parm('trolley').setExpression('ch("../NB_CONTROLS/trolley")')
+_wj = os.path.join(HERE, 'library', 'props', 'street_wear.json')
+if os.path.exists(_wj) and all(os.path.exists(os.path.join(HERE, 'library', 'props', f)) for f in json.load(open(_wj))['sweep']):
+    dress.parm('sweep_signs').set(len(json.load(open(_wj))['sweep']))
+    _w = json.load(open(_wj)); dress.parm('tactile_pads').set(int('tactile_pad' in _w)); dress.parm('name_stamps').set(int('stamps' in _w))
+_pj = os.path.join(HERE, 'library', 'props', 'poles.json')
+if os.path.exists(_pj) and all(os.path.exists(os.path.join(HERE, 'library', 'props', f)) for f in json.load(open(_pj))['files']):
+    dress.parm('pole_files').set(len(json.load(open(_pj))['files']))
+for nm in ('sidewalk_w', 'kerb_h', 'car_density', 'street_trees', 'bin_chance', 'pole_spacing', 'seed'): dress.parm(nm).setExpression('ch("../NB_CONTROLS/%s")' % nm)
 keep = geo.createNode('blast', 'streets_only'); keep.setInput(0, dress)  # keep only the new street faces
-keep.parm('group').set('sidewalk kerb road_ribbon driveway markings tree_well'); keep.parm('negate').set(1)
+keep.parm('group').set('sidewalk kerb road_ribbon driveway markings tree_well well_plants park_paths foundation steps wires trolley_wires'); keep.parm('negate').set(1)
 props = geo.createNode('blast', 'props_only'); props.setInput(0, dress)       # car / hydrant / bin points (no prims)
-props.parm('grouptype').set(3); props.parm('group').set('car_pts hydrant_pts bin_pts'); props.parm('negate').set(1); props.parm('removegrp').set(0)
+props.parm('grouptype').set(3); props.parm('group').set('car_pts hydrant_pts bin_pts sign_pts pole_pts addr_pts furn_pts paving_pts'); props.parm('negate').set(1); props.parm('removegrp').set(0)
 outp = geo.createNode('null', 'OUT_PROPS'); outp.setInput(0, props)
 strees = geo.createNode('blast', 'street_trees_only'); strees.setInput(0, dress)
-strees.parm('grouptype').set(3); strees.parm('group').set('street_trees'); strees.parm('negate').set(1); strees.parm('removegrp').set(0)
+strees.parm('grouptype').set(3); strees.parm('group').set('street_trees park_trees'); strees.parm('negate').set(1); strees.parm('removegrp').set(0)
 outst = geo.createNode('null', 'OUT_STREET_TREES'); outst.setInput(0, strees)
 lamps = geo.createNode('blast', 'lamps_only'); lamps.setInput(0, dress)       # lamp points (no prims)
 lamps.parm('grouptype').set(3); lamps.parm('group').set('lamps'); lamps.parm('negate').set(1); lamps.parm('removegrp').set(0)
@@ -133,15 +174,27 @@ bd.setInput(0, out)
 btg = bd.parmTemplateGroup()
 for nm in ('size', 'grid_a_deg', 'block_w', 'block_d', 'street_w', 'backdrop_r', 'city_r'): btg.append(hou.FloatParmTemplate(nm, nm, 1))
 btg.append(hou.IntParmTemplate('seed', 'seed', 1))
+for nm in ('lod_w', 'lod_fz', 'lod_d'): btg.append(hou.StringParmTemplate(nm, nm, 1))
+btg.append(hou.FloatParmTemplate('lod_r', 'lod_r', 1))
 bd.setParmTemplateGroup(btg)
+_lj = os.path.join(HERE, 'library', 'houses_lod', 'lod.json')               # lod_kit.py: simplified houses for the distant city
+if os.path.exists(_lj):
+    _l = json.load(open(_lj))
+    bd.parm('lod_w').set(' '.join('%.3f' % e['W'] for e in _l)); bd.parm('lod_fz').set(' '.join('%.3f' % e['front_z'] for e in _l))
+    bd.parm('lod_d').set(' '.join('%.3f' % e['D'] for e in _l)); bd.parm('lod_r').set(1500.0)                # every distant block (instances are cheap)
 for nm in ('size', 'grid_a_deg', 'block_w', 'block_d', 'street_w', 'backdrop_r', 'city_r', 'seed'): bd.parm(nm).setExpression('ch("../NB_CONTROLS/%s")' % nm)
 bdk = geo.createNode('blast', 'backdrop_only'); bdk.setInput(0, bd)
 bdk.parm('group').set('bd_terrain bd_city bd_tower'); bdk.parm('negate').set(1)
 outb = geo.createNode('null', 'OUT_BACKDROP'); outb.setInput(0, bdk)
+bdh = geo.createNode('blast', 'backdrop_houses_only'); bdh.setInput(0, bd)
+bdh.parm('grouptype').set(3); bdh.parm('group').set('bd_house_pts'); bdh.parm('negate').set(1); bdh.parm('removegrp').set(0)
+outbh = geo.createNode('null', 'OUT_BACKDROP_HOUSES'); outbh.setInput(0, bdh)
 out.setDisplayFlag(True); out.setRenderFlag(True)
 geo.layoutChildren()
 
 g = out.geometry()
+sys.path.insert(0, HERE); import stair_kit
+stair_kit.ensure(hp.geometry())                              # this plan's front stairs (Street Drop per lot), cached
 errs = lay.errors()
 if errs: raise SystemExit('sf_layout errors: %s' % errs)
 hou.hipFile.save(a.out)

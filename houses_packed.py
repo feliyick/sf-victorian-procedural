@@ -8,6 +8,7 @@ node = hou.pwd()
 geo = node.geometry()
 src = node.inputs()[0].geometry()
 lib = hou.text.expandString('$HIP/library/houses/')
+stairs = hou.text.expandString('$HIP/library/stairs/')
 grp = src.findPointGroup('house_pts')
 geo.clear()
 for a in ('proto', 'lot_id'):
@@ -29,3 +30,13 @@ if grp is not None:
         pk.setAttribValue('proto', pt.attribValue('proto'))
         pk.setAttribValue('lot_id', pt.attribValue('lot_id'))
         pk.setAttribValue('file', f)
+        sf = pt.attribValue('stair_file') if src.findPointAttrib('stair_file') else ''
+        if sf:                                   # this lot's own front stairs (stair_kit.py): same frame as the house
+            if sf not in cache:
+                g = hou.Geometry(); g.loadFromFile(stairs + sf)
+                cache[sf] = g.freeze()
+            ps = geo.createPacked('PackedGeometry')
+            ps.setEmbeddedGeometry(cache[sf]); ps.setTransform(hou.Matrix4(rot))
+            ps.vertex(0).point().setPosition(pt.position())
+            ps.setAttribValue('proto', pt.attribValue('proto')); ps.setAttribValue('lot_id', pt.attribValue('lot_id'))
+            ps.setAttribValue('file', sf)

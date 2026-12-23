@@ -1,5 +1,5 @@
 // =====================================================================
-// window_dressing (v2)  —  Attribute Wrangle, Run Over: Detail
+// window_dressing (v3: tinted sheers, deeper irregular folds, fanlights follow their room)  —  Attribute Wrangle, Run Over: Detail
 //   input 1: every glass piece of the house with a "class" attribute (Connectivity)
 //   input 2: building_params (W, slots)
 //
@@ -29,7 +29,9 @@ append(weights, chf("dress_cafe"));    append(weights, chf("dress_valance")); ap
 vector drape_cols[] = array({0.45,0.08,0.10}, {0.14,0.30,0.20}, {0.72,0.55,0.22}, {0.88,0.84,0.72},
                             {0.14,0.18,0.32}, {0.36,0.14,0.30}, {0.62,0.30,0.22}, {0.30,0.46,0.48},
                             {0.80,0.72,0.58}, {0.55,0.20,0.32});
-vector sheer_cols[] = array({0.96,0.95,0.92}, {0.98,0.97,0.94}, {0.94,0.90,0.80}, {0.93,0.92,0.95});
+// v3: lace whites are only 2 of 8; the rest are the tinted sheers SF flats actually hang (ivory, linen, grey, sage, blush)
+vector sheer_cols[] = array({0.96,0.95,0.92}, {0.93,0.92,0.95}, {0.93,0.88,0.76}, {0.88,0.82,0.68},
+                            {0.80,0.80,0.79}, {0.82,0.75,0.62}, {0.78,0.83,0.74}, {0.90,0.79,0.77});
 vector blind_cols[] = array({0.94,0.92,0.86}, {0.90,0.84,0.70}, {0.82,0.78,0.70}, {0.70,0.60,0.46});
 int ndc = 10;
 // each FLOOR is a separate flat: its own drape / sheer / blind colour and its own usual treatment
@@ -106,7 +108,9 @@ void drape(vector o, ru, rv, n; vector cv; float hw; float u0, u1, v0, v1, dep, 
         float uu1 = gather_left ? lerp(u0, u1, k) : u1;
         for (int c = 0; c <= cols; c++) {
             float s = float(c) / cols;
-            float fold = amp * sin(s * cols * 0.5 * PI) / max(k, 0.35);
+            // v3: irregular folds (amplitude and phase wander across the panel), never through the glass
+            float fold = amp * (0.65 + 0.35 * sin(s * 9.7 + u0 * 13.1)) * sin(s * cols * 0.5 * PI + 0.8 * sin(s * 5.3 + v0 * 7.0)) / max(k, 0.35);
+            fold = clamp(fold, -(dep - 0.012), 0.16);
             float u = lerp(uu0, uu1, s);
             int pt = addpoint(0, o + ru * u + rv * v + n * (glass_off(u, cv, hw) - dep - fold));
             append(grid, pt);
@@ -334,23 +338,32 @@ for (int w = 0; w < len(wc); w++) {
     for (int f = 0; f < len(floor_h); f++) { if (wy > acc_h) fl = f; acc_h += floor_h[f]; }
     // the flat's usual treatment; the odd room (20%) does its own thing
     int kind = pick(rnd_unit(fl, 2), weights);
-    if (rnd(g, 19) < 0.2) kind = pick(rnd(g, 2), weights);
+    if (rnd(g, 19) < 0.35) kind = pick(rnd(g, 2), weights);         // v3: a third of rooms do their own thing
+    // v3: a short window just above another (fanlight / transom) belongs to that room: a sheer, never an open glowing box
+    int fan = 0;
+    if (ph < 0.8)
+        for (int k = 0; k < len(wc) && !fan; k++) {
+            if (k == w || dot(wn[k], nrm) < 0.97 || abs(dot(wc[k] - wc[w], nrm)) > 0.08) continue;
+            float offk = dot(wc[k] - wc[w], ru), ov = min(offk + wu1[k], umax) - max(offk + wu0[k], umin);
+            if (ov > 0.6 * pw && wv1[k] <= vmin + 0.05 && vmin - wv1[k] < 0.6) fan = 1;
+        }
+    if (fan) kind = 1;
     if (kind == 5 && g != w) kind = 1;                // one plant per group; the neighbours get sheers
     int ci = int(rnd_unit(fl, 4) * (ndc - 0.001));
     if (rnd(g, 4) < variety) ci = int(rnd(g, 5) * (ndc - 0.001));
     vector heavy = drape_cols[ci];
-    vector sheer = sheer_cols[int(rnd_unit(fl, 3) * 3.999)];
+    vector sheer = sheer_cols[int(rnd_unit(fl, 3) * 7.999)];
     vector blind = blind_cols[int(rnd_unit(fl, 7) * 3.999)];
     float dep = 0.05;
     float mid = (umin + umax) * 0.5;
 
     if (kind == 1) {                                                        // sheer
-        drape(o, ru, rv, nrm, cv, hw, umin, umax, vmin, vmax, dep, 0.012, 0, 1, 1, "curtain_sheer", sheer);
+        drape(o, ru, rv, nrm, cv, hw, umin, umax, vmin, vmax, dep, 0.03, 0, 1, 1, "curtain_sheer", sheer);
     }
     else if (kind == 2) {                                                   // tied back
         float tie = lerp(vmin, vmax, lerp(0.35, 0.5, rnd(g, 8))), panel = pw * 0.3;
-        drape(o, ru, rv, nrm, cv, hw, umin, umin + panel, vmin, vmax, dep, 0.02, tie, 0.35, 1, "curtain", heavy);
-        drape(o, ru, rv, nrm, cv, hw, umax - panel, umax, vmin, vmax, dep, 0.02, tie, 0.35, 0, "curtain", heavy);
+        drape(o, ru, rv, nrm, cv, hw, umin, umin + panel, vmin, vmax, dep, 0.04, tie, 0.35, 1, "curtain", heavy);
+        drape(o, ru, rv, nrm, cv, hw, umax - panel, umax, vmin, vmax, dep, 0.04, tie, 0.35, 0, "curtain", heavy);
     }
     else if (kind == 3) {                                                   // roller blind part-way
         float vb = vmax - ph * lerp(0.2, 0.7, rnd(g, 6));
@@ -358,8 +371,8 @@ for (int w = 0; w < len(wc); w++) {
         card(o, ru, rv, nrm, cv, hw, umin, umax, vb - 0.025, vb, dep - 0.01, "blind", blind * 0.6);
     }
     else if (kind == 4) {                                                   // closed drapes
-        drape(o, ru, rv, nrm, cv, hw, umin, mid + 0.02, vmin, vmax, dep, 0.025, 0, 1, 1, "curtain", heavy);
-        drape(o, ru, rv, nrm, cv, hw, mid - 0.02, umax, vmin, vmax, dep + 0.015, 0.025, 0, 1, 0, "curtain", heavy);
+        drape(o, ru, rv, nrm, cv, hw, umin, mid + 0.02, vmin, vmax, dep, 0.045, 0, 1, 1, "curtain", heavy);
+        drape(o, ru, rv, nrm, cv, hw, mid - 0.02, umax, vmin, vmax, dep + 0.015, 0.045, 0, 1, 0, "curtain", heavy);
     }
     else if (kind == 5) {                                                   // plant on the sill
         float pot_w = min(0.22, pw * 0.3), pot_h = pot_w * 0.9;
@@ -381,17 +394,17 @@ for (int w = 0; w < len(wc); w++) {
     }
     else if (kind == 6) {                                                   // cafe curtain: lower half on a rod
         float rod = lerp(vmin, vmax, lerp(0.45, 0.55, rnd(g, 13)));
-        drape(o, ru, rv, nrm, cv, hw, umin, umax, vmin, rod, dep, 0.015, 0, 1, 1, rnd(g, 14) < 0.5 ? "curtain_sheer" : "curtain",
+        drape(o, ru, rv, nrm, cv, hw, umin, umax, vmin, rod, dep, 0.035, 0, 1, 1, rnd(g, 14) < 0.5 ? "curtain_sheer" : "curtain",
               rnd(g, 14) < 0.5 ? sheer : heavy);
         card(o, ru, rv, nrm, cv, hw, umin, umax, rod, rod + 0.02, dep - 0.02, "blind", {0.35, 0.28, 0.20});    // rod
     }
     else if (kind == 7) {                                                   // valance + sheer
         float vh = min(0.3, ph * 0.18);
-        drape(o, ru, rv, nrm, cv, hw, umin - 0.03, umax + 0.03, vmax - vh, vmax, dep - 0.015, 0.025, 0, 1, 1, "curtain", heavy);
+        drape(o, ru, rv, nrm, cv, hw, umin - 0.03, umax + 0.03, vmax - vh, vmax, dep - 0.015, 0.045, 0, 1, 1, "curtain", heavy);
     }
     else if (kind == 8) {                                                   // one heavy panel pulled part-way
         float reach = lerp(0.3, 0.6, rnd(g, 16));
-        if (rnd(g, 17) < 0.5) drape(o, ru, rv, nrm, cv, hw, umin, umin + pw * reach, vmin, vmax, dep, 0.025, 0, 1, 1, "curtain", heavy);
-        else                  drape(o, ru, rv, nrm, cv, hw, umax - pw * reach, umax, vmin, vmax, dep, 0.025, 0, 1, 0, "curtain", heavy);
+        if (rnd(g, 17) < 0.5) drape(o, ru, rv, nrm, cv, hw, umin, umin + pw * reach, vmin, vmax, dep, 0.045, 0, 1, 1, "curtain", heavy);
+        else                  drape(o, ru, rv, nrm, cv, hw, umax - pw * reach, umax, vmin, vmax, dep, 0.045, 0, 1, 0, "curtain", heavy);
     }
 }
