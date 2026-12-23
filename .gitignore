@@ -53,3 +53,4 @@ third_party/**/usd/
 # generated sky domes (make_photo_skies.py / make_cloud_skies.py), large
 materials/skies_photo/*.exr
 materials/skies_clouds/*.exr
+submission/
