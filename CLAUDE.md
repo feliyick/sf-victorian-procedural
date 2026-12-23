@@ -21,7 +21,7 @@ system around it, rendered in Karma/Solaris. Houdini **20.5.370**, **Apprentice 
   `lbox`, `cyl`, `hcyl`, `blob`, `wire`). `blob()` emits ONE POINT (pscale, orient, blob_variant, blob_cd) that gets
   an instanced blob shape downstream; `blob_mesh()` is the real-faces version (used by `blob_protos`). **Not yet embedded in the HDA**: the asset needs `vex/include/` beside it.
 - `materials/build_materials.py` — generates MaterialX procedural (world-space, no UV) materials →
-  `house_materials_vN.mtlx`. Current: **v16**. `/stage/sfh_mtlx` sublayers it (path relative to `$HIP`);
+  `house_materials_vN.mtlx`. Current: **v16** in the hero scene; the neighbourhood (`karma_preview.py`, Isaac export) uses **v21** (`_isaac` variant + `mdl_isaac_v21/`). `/stage/sfh_mtlx` sublayers it (path relative to `$HIP`);
   `/stage/sfh_assign` assigns by prim path `/house/<material>` and `/street/<material>` (geometry carries `s@path`).
 - `lights_lop.py`, `street_lights_lop.py`, `semantics_lop.py` — code of the Python LOPs `sfh_lights`,
   `sfh_street_lights`, `sfh_semantics`.

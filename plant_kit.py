@@ -227,6 +227,14 @@ def soil_disc(r, y, at=(0, 0, 0), n=16):
     return dict(P=np.array(P, float), N=np.tile([0, 1, 0], (n + 1, 1)).astype(float), n_interp='vertex', st=np.zeros((n + 1, 2)), st_interp='vertex',
                 idx=np.array(idx), counts=np.full(n, 3), mat='soil_fill', tex={}, const=(0.09, 0.065, 0.045))
 
+def rim_disc(parts):
+    """soil inside a pot: centred on the pot's own rim (the scan's pivot is the pot + leaves box, off-centre), just
+    inside it and 3.5 cm below the lip"""
+    P = np.concatenate([p['P'] for p in parts])
+    top = P[:, 1].max(); R = P[P[:, 1] > top - 0.015]
+    c = R[:, [0, 2]].mean(0); r = np.median(np.hypot(R[:, 0] - c[0], R[:, 2] - c[1]))
+    return soil_disc(r * 0.86, top - 0.035, (c[0], 0, c[1]))
+
 def fit_inside(parts, size, w, d, h):
     """scale a plant so its footprint fits w x d and height <= h"""
     return min(w / max(size[0], 1e-3), d / max(size[2], 1e-3), h / max(size[1], 1e-3))
@@ -269,7 +277,8 @@ def planter(k):
         geo, veg = [], []
         for x in (-0.33, 0.33):
             ps = place(pot2, (x, 0, 0), rng.uniform(0, 6.3), 0.95)
-            geo += [p for p in ps if 'leaves' not in (p['mat'] or '')] + [soil_disc(0.19, 0.31, (x, 0, 0))]
+            pot = [p for p in ps if 'leaves' not in (p['mat'] or '')]
+            geo += pot + [rim_disc(pot)]
             veg += [p for p in ps if 'leaves' in (p['mat'] or '')]
         return [('planter_000/geo', 'planter', geo), ('planter_000/vegetation_000/geo', 'vegetation', veg)]
     if k == 3:                                               # raised bed on legs: shrubs and a fern
@@ -277,16 +286,19 @@ def planter(k):
         veg = fill_row(s_box3[0] * 0.85, s_box3[2] * 0.75, top, [fern[0], peri[1], fern[2], peri[0]], 4, 0.5)
         veg += fill_row(s_box3[0] * 0.6, s_box3[2] * 0.4, top, [shr3[0], shr3[1]], 2, 0.45)
         return [('planter_000/geo', 'planter', box3 + [soil(s_box3[0] * 0.88, s_box3[2] * 0.85, top)]), ('planter_000/vegetation_000/geo', 'vegetation', veg)]
-    geo, veg = [], []                                        # three terracotta pots of periwinkle
+    geo, veg = [], []                                        # three terracotta pots: ferns and a gazania
     for i, x in enumerate((-0.4, 0.0, 0.4)):
         sc = 1.5                                             # the scan is a 27 cm pot; doorstep pots are ~40 cm
-        geo += place(pot_clay, (x, 0, 0), rng.uniform(0, 6.3), sc) + [soil_disc(0.115 * sc, s_clay[1] * sc - 0.03, (x, 0, 0))]
-        pp, sz = peri[i % 4]
-        veg += place(pp, (x, s_clay[1] * sc - 0.04, 0), rng.uniform(0, 6.3), fit_inside(pp, sz, 0.38, 0.38, 0.45))
+        pot = place(pot_clay, (x, 0, 0), rng.uniform(0, 6.3), sc)
+        geo += pot + [rim_disc(pot)]
+        pp, sz = [fern[0], gaz[1], fern[2]][i]                 # full, low plants (periwinkle read leggy in a pot)
+        veg += place(pp, (x, s_clay[1] * sc - 0.04, 0), rng.uniform(0, 6.3), fit_inside(pp, sz, 0.42, 0.42, 0.42))
     return [('planter_000/geo', 'planter', geo), ('planter_000/vegetation_000/geo', 'vegetation', veg)]
 
+PLANTER_SCALE = 1.3          # the scans are small (27-45 cm pots, 41 cm crates); SF front planters are knee to hip high
 for k in range(5):
-    INFO['ph_planter_%d.usd' % k] = write('ph_planter_%d.usd' % k, planter(k), {'type': 'planter', 'kind': k})
+    parts = [(a, c, [dict(p, P=p['P'] * PLANTER_SCALE) for p in ps]) for a, c, ps in planter(k)]
+    INFO['ph_planter_%d.usd' % k] = write('ph_planter_%d.usd' % k, parts, {'type': 'planter', 'kind': k})
 
 # ---------------------------------------------------------------- tree-well greenery (1 m square, trunk in the middle)
 grass = get('grass_bermuda_01')

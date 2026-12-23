@@ -1,7 +1,7 @@
 """
 build_neighbourhood.py - builds the SF neighbourhood network in its own scene file (hython; re-runnable):
 
-    hython build_neighbourhood.py [--seed N] [--out SF_Neighbourhood_v1.hipnc] [--json render/neighbourhood/plan_N.json]
+    hython build_neighbourhood.py [--seed N] [--set NAME=VALUE ...] [--out SF_Neighbourhood_v1.hipnc] [--json render/neighbourhood/plan_N.json]
 
 Creates /obj/sf_neighbourhood with NB_CONTROLS (every parameter, artist-facing) driving sf_layout (sf_layout.vfl),
 saves the .hipnc (never touches SanFranciscoHouse_v4_hda.hipnc) and dumps the plan (blocks, parks, lots, roads,
@@ -14,6 +14,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--out', default=os.path.join(HERE, 'SF_Neighbourhood_v1.hipnc'))
 ap.add_argument('--json', default=None)
+ap.add_argument('--set', action='append', default=[], metavar='NAME=VALUE',
+                help='override any NB_CONTROLS parameter, e.g. --set car_density=0.3 --set hills=5 (repeatable; see PARMS)')
 a = ap.parse_args()
 
 import hou
@@ -67,6 +69,11 @@ for name, label, d, (lo, hi), helptext in PARMS:
     ptg.append(t)
 ctrl.setParmTemplateGroup(ptg)
 ctrl.parm('seed').set(a.seed)
+_names = {n for n, *_ in PARMS}
+for kv in a.set:                                              # agentic / batch control: any parameter by name
+    k, _, v = kv.partition('=')
+    if k not in _names: raise SystemExit('--set %s: unknown parameter (known: %s)' % (k, ' '.join(sorted(_names))))
+    ctrl.parm(k).set(int(float(v)) if k in INTS else float(v))
 
 lay = geo.createNode('attribwrangle', 'sf_layout')
 lay.parm('class').set(0)                                    # detail: runs once
@@ -151,13 +158,13 @@ if os.path.exists(_pj) and all(os.path.exists(os.path.join(HERE, 'library', 'pro
     dress.parm('pole_files').set(len(json.load(open(_pj))['files']))
 for nm in ('sidewalk_w', 'kerb_h', 'car_density', 'street_trees', 'bin_chance', 'pole_spacing', 'seed'): dress.parm(nm).setExpression('ch("../NB_CONTROLS/%s")' % nm)
 keep = geo.createNode('blast', 'streets_only'); keep.setInput(0, dress)  # keep only the new street faces
-keep.parm('group').set('sidewalk kerb road_ribbon driveway markings tree_well well_plants park_paths foundation steps wires trolley_wires'); keep.parm('negate').set(1)
+keep.parm('group').set('sidewalk kerb road_ribbon driveway markings tree_well well_plants park_paths fences leaf_litter foundation steps wires trolley_wires'); keep.parm('negate').set(1)
 props = geo.createNode('blast', 'props_only'); props.setInput(0, dress)       # car / hydrant / bin points (no prims)
 props.parm('grouptype').set(3); props.parm('group').set('car_pts hydrant_pts bin_pts sign_pts pole_pts addr_pts furn_pts paving_pts'); props.parm('negate').set(1); props.parm('removegrp').set(0)
 outp = geo.createNode('null', 'OUT_PROPS'); outp.setInput(0, props)
 strees = geo.createNode('blast', 'street_trees_only'); strees.setInput(0, dress)
 strees.parm('grouptype').set(3); strees.parm('group').set('street_trees park_trees'); strees.parm('negate').set(1); strees.parm('removegrp').set(0)
-outst = geo.createNode('null', 'OUT_STREET_TREES'); outst.setInput(0, strees)
+outst = geo.createNode('null', 'OUT_STREET_TREES')                  # wired below: + the distant city's street trees
 lamps = geo.createNode('blast', 'lamps_only'); lamps.setInput(0, dress)       # lamp points (no prims)
 lamps.parm('grouptype').set(3); lamps.parm('group').set('lamps'); lamps.parm('negate').set(1); lamps.parm('removegrp').set(0)
 outl = geo.createNode('null', 'OUT_LAMPS'); outl.setInput(0, lamps)
@@ -189,6 +196,13 @@ outb = geo.createNode('null', 'OUT_BACKDROP'); outb.setInput(0, bdk)
 bdh = geo.createNode('blast', 'backdrop_houses_only'); bdh.setInput(0, bd)
 bdh.parm('grouptype').set(3); bdh.parm('group').set('bd_house_pts'); bdh.parm('negate').set(1); bdh.parm('removegrp').set(0)
 outbh = geo.createNode('null', 'OUT_BACKDROP_HOUSES'); outbh.setInput(0, bdh)
+lanes = geo.createNode('blast', 'lanes_only'); lanes.setInput(0, dress)     # driving lanes for traffic_people.py
+lanes.parm('group').set('traffic_lanes'); lanes.parm('negate').set(1)
+outln = geo.createNode('null', 'OUT_LANES'); outln.setInput(0, lanes)
+bdt = geo.createNode('blast', 'backdrop_trees_only'); bdt.setInput(0, bd)     # distant street trees (group street_trees too)
+bdt.parm('grouptype').set(3); bdt.parm('group').set('bd_trees'); bdt.parm('negate').set(1); bdt.parm('removegrp').set(0)
+stm = geo.createNode('merge', 'street_trees_all'); stm.setInput(0, strees); stm.setInput(1, bdt)
+outst.setInput(0, stm)
 out.setDisplayFlag(True); out.setRenderFlag(True)
 geo.layoutChildren()
 

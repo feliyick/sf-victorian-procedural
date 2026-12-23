@@ -109,7 +109,7 @@ vector U = set(cos(ga), 0, sin(ga)), V = set(-sin(ga), 0, cos(ga));
 float pu = BW + SW, pv = BD + SW;
 vector pal[] = array({0.74, 0.66, 0.54}, {0.52, 0.60, 0.70}, {0.78, 0.72, 0.48}, {0.56, 0.66, 0.52}, {0.72, 0.54, 0.56},
                      {0.84, 0.82, 0.78}, {0.44, 0.50, 0.62}, {0.66, 0.54, 0.44});   // mid-tones: pastels read as white in Isaac
-int nb = int(CR / min(pu, pv)) + 1, nbox = 0, nhouse = 0;
+int nb = int(CR / min(pu, pv)) + 1, nbox = 0, nhouse = 0, ntree = 0;
 // near the map (block centre < lod_r): rows of our own houses, simplified (lod_kit.py; spare parms lod_w / lod_fz / lod_d =
 // width, facade z and depth per design), as points the export instances (group bd_house_pts, i@lod, orient). Boxes beyond.
 string lws[] = split(chs("lod_w")), lfs[] = split(chs("lod_fz")), lds[] = split(chs("lod_d"));
@@ -121,31 +121,64 @@ for (int bj = -nb; bj <= nb; bj++) for (int bi = -nb; bi <= nb; bi++) {
     float dist = length(c);
     if (dist > CR || outside(c.x, c.z, S) < max(BW, BD) * 0.6 + 30) continue;
     if (dist < LODR) {
-        for (int side = -1; side <= 1; side += 2) {
-            vector za = V * side, xa = normalize(cross({0, 1, 0}, za));
-            vector front = c + za * (BD * 0.5 - 1.0);                         // facade line, 1 m back from the block edge
-            float u = -BW * 0.5 + 1.0;
-            for (int k = 0; k < 60 && u < BW * 0.5 - 4; k++) {
-                int s = SEED * 100003 + bi * 7919 + bj * 104729 + side * 31 + k;
+        // four sides: the two long ones run corner to corner, the block ends (cross streets) get their own short rows
+        // between the long rows' depth (~20 m), so no end of a block shows a bare side wall; sidewalk + kerb + street trees
+        for (int sd4 = 0; sd4 < 4; sd4++) {
+            int lng = sd4 < 2, side = sd4 % 2 ? 1 : -1;
+            vector za = (lng ? V : U) * side, xa = normalize(cross({0, 1, 0}, za));
+            float he = lng ? BD * 0.5 : BW * 0.5;                            // block centre -> lot line
+            float run = lng ? BW * 0.5 - 1.0 : BD * 0.5 - 20.0;              // half the packable length
+            vector front = c + za * (he - 1.0);                               // facade line, 1 m back from the lot line
+            float u = -run;
+            for (int k = 0; k < 60 && u < run - 4; k++) {
+                int s = SEED * 100003 + bi * 7919 + bj * 104729 + sd4 * 31 + k;
                 int L = int(rand(s + 0.1) * NL) % NL;
                 float W = LW[L];
-                if (u + W > BW * 0.5 - 1.0) break;
-                vector fc = front + U * (u + W * 0.5);                        // facade centre
+                if (u + W > run) break;
+                vector fc = front + xa * (u + W * 0.5);                       // facade centre
                 float base = 1e9;
                 for (int q = 0; q < 4; q++) {
-                    vector p = fc + U * ((q % 2 ? 0.5 : -0.5) * W) - za * ((q / 2) * LD[L]);
+                    vector p = fc + xa * ((q % 2 ? 0.5 : -0.5) * W) - za * ((q / 2) * LD[L]);
                     base = min(base, bd_h(p.x, p.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr));
                 }
                 float e = 6.0;
                 float slope = abs(bd_h(fc.x + e, fc.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr) - bd_h(fc.x - e, fc.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr)) / (2 * e);
-                if (slope < 0.22 && rand(s + 0.75) > 0.06) {
+                if (slope < 0.22) {
                     vector o = fc - xa * (W * 0.5) - za * LF[L];                  // the design's origin (x 0..W, facade at front_z)
                     int hp = addpoint(0, set(o.x, base - 0.05, o.z));
                     setpointgroup(0, "bd_house_pts", hp, 1); setpointattrib(0, "lod", hp, L);
                     setpointattrib(0, "orient", hp, quaternion(set(xa, {0, 1, 0}, za)));
                     nhouse++;
                 }
-                u += W + (rand(s + 0.3) < 0.2 ? rand(s + 0.4) * 1.2 : 0.0);   // mostly wall to wall, the odd side gap
+                u += W + (rand(s + 0.3) < 0.15 ? rand(s + 0.4) * 0.8 : 0.0);  // wall to wall, the odd narrow side gap
+            }
+            // sidewalk (lot line - 1 m .. kerb 2.6 m out) in ~6 m pieces that follow the ground, kerb face, street trees
+            float half = lng ? BW * 0.5 + 2.6 : BD * 0.5 - 2.6;
+            int nseg = max(1, int(ceil(2 * half / 6.0)));
+            for (int g = 0; g < nseg; g++) {
+                float a0 = -half + 2 * half * g / nseg, a1 = -half + 2 * half * (g + 1) / nseg;
+                vector A0 = c + za * (he - 1.0) + xa * a0, A1 = c + za * (he - 1.0) + xa * a1;
+                vector B0 = c + za * (he + 2.6) + xa * a0, B1 = c + za * (he + 2.6) + xa * a1;
+                vector Q[] = array(A0, A1, B1, B0);
+                int ids4[];
+                foreach (vector X; Q) append(ids4, addpoint(0, set(X.x, bd_h(X.x, X.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr) + 0.15, X.z)));
+                int pr = addprim(0, "poly", ids4[0], ids4[3], ids4[2], ids4[1]);
+                tagp(pr, "bd_city", "concrete", haze({0.66, 0.65, 0.62}, dist), 12);
+                int k0 = addpoint(0, set(B0.x, bd_h(B0.x, B0.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr) - 0.03, B0.z));
+                int k1 = addpoint(0, set(B1.x, bd_h(B1.x, B1.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr) - 0.03, B1.z));
+                vector T2 = point(0, "P", ids4[2]), T3 = point(0, "P", ids4[3]);
+                int pk = addprim(0, "poly", k0, k1, addpoint(0, T2), addpoint(0, T3));
+                tagp(pk, "bd_city", "concrete", haze({0.60, 0.59, 0.56}, dist), 12);
+            }
+            for (float t = -half + 4.0; t < half - 4.0; t += 7.0 + 5.0 * rand(bi * 13.1 + bj * 7.7 + sd4 + t * 0.37 + SEED)) {
+                int ts = SEED * 7001 + bi * 3511 + bj * 9173 + sd4 * 977 + int(t * 10);
+                if (rand(ts + 0.2) > 0.45) continue;
+                vector X = c + za * (he + 2.0) + xa * t;
+                int tp = addpoint(0, set(X.x, bd_h(X.x, X.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr) + 0.15, X.z));
+                setpointgroup(0, "street_trees", tp, 1); setpointgroup(0, "bd_trees", tp, 1);
+                setpointattrib(0, "pscale", tp, 1.5 + 0.7 * rand(ts + 0.5)); setpointattrib(0, "tree_h", tp, 5.5 + 2.5 * rand(ts + 0.6));
+                setpointattrib(0, "tree_seed", tp, ts % 1000003);
+                ntree++;
             }
         }
         continue;
@@ -219,4 +252,4 @@ for (int i = 1; i < len(fh); i++) if (fh[i] > fh[top]) top = i;
     }
 }
 setdetailattrib(0, "backdrop_boxes", nbox);
-setdetailattrib(0, "backdrop_houses", nhouse);
+setdetailattrib(0, "backdrop_houses", nhouse); setdetailattrib(0, "backdrop_trees", ntree);

@@ -22,6 +22,7 @@ _handoff/
 VSCODE_HANDOFF.md
 PORTFOLIO_HANDOFF.md
 CASE_STUDY_DRAFT.md
+WEBSITE_UPDATE_PLAN.md
 # only the material version the scene uses
 materials/house_materials*.mtlx
 !materials/house_materials_v16.mtlx

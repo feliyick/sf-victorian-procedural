@@ -61,6 +61,41 @@ Everything, from the cornice brackets to which rooms have their lights on, is ge
 Some utility scripts contain absolute paths from my machine; they're a record of how the project was built,
 not something to re-run elsewhere as-is.
 
+## The neighbourhood (Isaac Sim)
+The same houses, laid out as a whole hilly SF neighbourhood and exported as a simulation-ready Isaac Sim stage, as a
+training ground for a sidewalk delivery robot (find the address, the door, the doorbell; climb the stoop).
+
+```
+python3 make_seed.py --seed 5                                   # build -> Isaac export -> walk surface -> traffic
+python3 make_seed.py --seed 7 --set car_density=0.3 --set hills=5 --set street_trees=0.8
+```
+Same seed + same `--set` values = the same neighbourhood. Every parameter is listed (with ranges and SF reference
+values) in `PARMS` in `build_neighbourhood.py`: area size, block size, street width, the two grid angles and the
+diagonal avenue, hills, max street grade, park chance, lot widths, back-garden trees, sidewalk width, lamps, parked
+cars, street trees, bins, the Muni line, utility poles, backdrop and distant-city radius. Interactive control goes
+through [houdini-mcp](https://github.com/feliyick/houdini-mcp) on `NB_CONTROLS` in `SF_Neighbourhood_v1.hipnc`.
+
+Output per seed, `isaac_export/sf_seed<N>/` (Z-up, metersPerUnit 1, 60 fps):
+| File | |
+|---|---|
+| `scene.usd` | the static stage: houses (one labelled prim per object), streets, props, trees / lamps / distant houses as instances, lights, `time_of_day` variants (morning, midday, dusk, night, fog), the robot camera route |
+| `scene_fog.usda` | the same stage in fog with RTX fog render settings |
+| `traffic.usda`, `scene_traffic.usda` | moving cars (time-sampled, all-way stops at every corner) on top of the static stage |
+| `people.json`, `people_commands.txt` | pedestrian walks along the sidewalks, as Isaac Sim people commands |
+| `walk_surface.usd` / `.json`, `robot_routes.json`, `addresses.json` | for the robot: where it can walk, its routes, every address |
+| `manifest.json` | counts, parameters, checks |
+
+| Script | |
+|---|---|
+| `build_neighbourhood.py` | layout (`sf_layout.vfl`), streets (`sf_streets.vfl`), dressing (`street_dress.vfl`), backdrop (`nb_backdrop.vfl`) |
+| `export_neighbourhood_isaac.py` | the Isaac stage, labels, MDL materials, lights |
+| `export_walk_surface.py`, `traffic_people.py` | walk surface; traffic and pedestrians |
+| `build_house_library.py`, `library_front_profile.py`, `lod_kit.py` | the house library, its ground-level front profiles, simplified distant houses |
+| `plant_kit.py`, `street_kit.py`, `car_kit.py`, `sign_kit.py`, `pole_kit.py`, `stair_kit.py`, `tree_kit.py` | props |
+
+Third-party assets: Poly Haven plants and skies (CC0) and car models (CC BY 4.0, attribution in
+`third_party/cars/CREDITS.md`); each folder in `third_party/` has its `CREDITS.md`.
+
 ## How it was built
 I built about half of the house HDA by hand, getting back into Houdini after a break. Early on I used Claude to
 answer questions and guide me (VEX, how to structure a stage, debugging); the rules, the network and the design

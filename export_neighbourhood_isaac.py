@@ -83,7 +83,7 @@ os.makedirs(OUT)
 CLASS_IDS = {'parking_sign': 26, 'mailbox': 27, 'bus_stop': 28, 'trolley_wire': 29, 'parking_meter': 30, 'doorbell_panel': 31, 'tactile_paving': 32, 'street_name': 33,
              'background': 0, 'wall': 1, 'window': 2, 'door': 3, 'garage': 4, 'bay': 5, 'stairs': 6, 'porch': 7, 'roof': 8,
              'ornament': 9, 'house_number': 10, 'road': 11, 'sidewalk': 12, 'vegetation': 13, 'street_furniture': 14,
-             'distant_building': 15, 'doorbell': 16, 'terrain': 34, 'planter': 35, 'little_free_library': 36, 'bench': 37,
+             'distant_building': 15, 'doorbell': 16, 'terrain': 34, 'planter': 35, 'little_free_library': 36, 'bench': 37, 'fence': 38,
              'car': 17, 'trash_bin': 18, 'fire_hydrant': 19, 'road_marking': 20, 'driveway': 21,
              'stop_sign': 22, 'street_sign': 23, 'utility_pole': 24, 'power_line': 25}
 def label(prim, cls, taxonomy='class'):
@@ -270,7 +270,7 @@ yd.parm('snippet').set('if (!inprimgroup(0, "yards", @primnum)) { removeprim(0, 
 # streets: sidewalk / kerb / hill road from OUT_STREETS
 sw = tmp.createNode('attribwrangle', 'streets'); sw.setInput(0, geo.node('OUT_STREETS')); sw.parm('class').set(1)
 sw.parm('snippet').set('string part = "road";\n'
-                       'string parts[] = array("kerb", "sidewalk", "driveway", "markings", "tree_well", "well_plants", "park_paths", "foundation", "steps", "wires", "trolley_wires");\n'
+                       'string parts[] = array("kerb", "sidewalk", "driveway", "markings", "tree_well", "well_plants", "park_paths", "fences", "leaf_litter", "foundation", "steps", "wires", "trolley_wires");\n'
                        'foreach (string g; parts) if (inprimgroup(0, g, @primnum)) part = g;\n'
                        's@path = "World/content/streets/" + part + "/geo";\n'
                        'if (length(v@Cd) < 1e-6) v@Cd = s@material == "sidewalk" ? {0.36, 0.35, 0.33} : (s@material == "granite" ? {0.42, 0.42, 0.40} : {0.06, 0.06, 0.065});')
@@ -363,36 +363,34 @@ lamps_layer = ll.stage().Flatten()
 bf = tmp.createNode('attribwrangle', 'block_fill'); bf.setInput(0, geo.node('OUT_PLAN')); bf.parm('class').set(0)
 bf.parm('snippet').set(r'''
 #include "nb_lib.h"
-function float front_sink(vector X; vector LQ[], LM[], LFD[]; float LSB[]; int LS[]) {
-    for (int l = 0; l < len(LS); l++) {
+function float front_sink(vector X; vector LM[], LFD[]; float LSB[], LU0[], LU1[]) {
+    // the lot's front strip, sidewalk included: from the kerb side of the sidewalk (5 m out) to 1.5 m behind the
+    // facade, across the lot's width. Always covered (sidewalk, driveway apron, setback paving, house), and the apron
+    // can dip a metre to a garage floor, so the fill goes 1.5 m under it there
+    for (int l = 0; l < len(LM); l++) {
         float dep = dot(LM[l] - X, LFD[l]);                           // 0 at the property line, + into the lot
-        if (dep < -0.05 || dep > LSB[l] + 1.0) continue;
-        int pos = 0, neg = 0;
-        for (int e = 0; e < 4; e++) {
-            vector a = LQ[LS[l] + e], b = LQ[LS[l] + (e + 1) % 4];
-            float cr = (b.x - a.x) * (X.z - a.z) - (b.z - a.z) * (X.x - a.x);
-            if (cr > 1e-4) pos = 1; else if (cr < -1e-4) neg = 1;
-        }
-        if (!(pos && neg)) return 0.5;
+        if (dep < -5.0 || dep > LSB[l] + 1.5) continue;
+        vector ax = cross({0, 1, 0}, LFD[l]);
+        float u = dot(X - LM[l], ax);
+        if (u > LU0[l] - 0.3 && u < LU1[l] + 0.3) return 1.5;
     }
     return 0.0;
 }
 float hx[] = detail(0, "hill_x"), hz[] = detail(0, "hill_z"), hh[] = detail(0, "hill_h"), hr[] = detail(0, "hill_r");
 float tx = detail(0, "tilt_x"), tz = detail(0, "tilt_z");
 int np = nprimitives(0);
-// lot front strips (property line -> 1 m behind the facade) are always paved over; there the fill sinks 0.5 m so it can
+// lot front strips (sidewalk -> 1.5 m behind the facade) are always paved over; there the fill sinks 1.5 m so it can
 // never show through a driveway apron that dips to a lower garage floor (it read as green paint on the sidewalk)
-vector LM[], LFD[]; float LSB[]; int LS[];
-vector LQ[];
+vector LM[], LFD[]; float LSB[], LU0[], LU1[];
 for (int pr = 0; pr < np; pr++) {
     if (!inprimgroup(0, "lots", pr)) continue;
     int lp[] = primpoints(0, pr);
-    if (len(lp) != 4) continue;
-    append(LS, len(LQ));
-    foreach (int q; lp) { vector Q = point(0, "P", q); append(LQ, set(Q.x, 0, Q.z)); }
     vector fm = prim(0, "front_mid", pr), fd = prim(0, "front", pr);
     float sb_ = prim(0, "setback", pr);
-    append(LM, set(fm.x, 0, fm.z)); append(LFD, normalize(set(fd.x, 0, fd.z))); append(LSB, sb_);
+    vector m_ = set(fm.x, 0, fm.z), d_ = normalize(set(fd.x, 0, fd.z)), ax_ = cross({0, 1, 0}, d_);
+    float u0 = 1e9, u1 = -1e9;
+    foreach (int q; lp) { vector Q = point(0, "P", q); float uq = dot(set(Q.x, 0, Q.z) - m_, ax_); u0 = min(u0, uq); u1 = max(u1, uq); }
+    append(LM, m_); append(LFD, d_); append(LSB, sb_); append(LU0, u0); append(LU1, u1);
 }
 for (int pr = 0; pr < np; pr++) {
     if (!inprimgroup(0, "blocks", pr)) continue;
@@ -402,19 +400,23 @@ for (int pr = 0; pr < np; pr++) {
     for (int i = 0; i < len(V); i++) {
         vector A = c, B = V[i], C = V[(i + 1) % len(V)];
         int k = max(1, int(ceil(max(distance(A, B), max(distance(B, C), distance(A, C))) / 3.0)));
-        int ids[];
+        int ids[], SUNK[];
         for (int r = 0; r <= k; r++) for (int q = 0; q <= k - r; q++) {
             vector X = A + (B - A) * (float(r) / k) + (C - A) * (float(q) / k);
             X.y = nb_height(X.x, X.z, hx, hz, hh, hr, tx, tz) + KHF - 0.01;   // 1 cm under the sidewalk top: flush, no step
-            X.y -= front_sink(set(X.x, 0, X.z), LQ, LM, LFD, LSB, LS);
-            append(ids, addpoint(0, X));
+            float sk = front_sink(set(X.x, 0, X.z), LM, LFD, LSB, LU0, LU1);
+            X.y -= sk;
+            append(ids, addpoint(0, X)); append(SUNK, sk > 0);
         }
         // row r holds k - r + 1 points, starting at index off(r)
         int off[]; int o = 0; for (int r = 0; r <= k; r++) { append(off, o); o += k - r + 1; }
         for (int r = 0; r < k; r++) for (int q = 0; q < k - r; q++) {
-            int f = addprim(0, "poly", ids[off[r] + q], ids[off[r + 1] + q], ids[off[r] + q + 1]);
-            setprimattrib(0, "fill", f, 1);
-            if (q < k - r - 1) { int g = addprim(0, "poly", ids[off[r] + q + 1], ids[off[r + 1] + q], ids[off[r + 1] + q + 1]); setprimattrib(0, "fill", g, 1); }
+            int t0 = off[r] + q, t1 = off[r + 1] + q, t2 = off[r] + q + 1;     // a triangle wholly under paving is dropped
+            if (!(SUNK[t0] && SUNK[t1] && SUNK[t2])) { int f = addprim(0, "poly", ids[t0], ids[t1], ids[t2]); setprimattrib(0, "fill", f, 1); }
+            if (q < k - r - 1) {
+                int t3 = off[r + 1] + q + 1;
+                if (!(SUNK[t2] && SUNK[t1] && SUNK[t3])) { int g = addprim(0, "poly", ids[t2], ids[t1], ids[t3]); setprimattrib(0, "fill", g, 1); }
+            }
         }
     }
 }
@@ -484,7 +486,7 @@ for lay_src, path in ((ground_layer, '/World/content/ground'), (ground_layer, '/
 fix_subsets(sc, '/World/content')
 for path, cls in (('/World/content/ground/road', 'road'), ('/World/content/streets/road', 'road'), ('/World/content/streets/sidewalk', 'sidewalk'),
                   ('/World/content/streets/kerb', 'sidewalk'), ('/World/content/streets/driveway', 'driveway'),
-                  ('/World/content/streets/markings', 'road_marking'), ('/World/content/streets/foundation', 'wall'), ('/World/content/streets/steps', 'stairs'), ('/World/content/streets/tree_well', 'vegetation'), ('/World/content/streets/well_plants', 'vegetation'), ('/World/content/streets/park_paths', 'sidewalk'),
+                  ('/World/content/streets/markings', 'road_marking'), ('/World/content/streets/foundation', 'wall'), ('/World/content/streets/steps', 'stairs'), ('/World/content/streets/tree_well', 'vegetation'), ('/World/content/streets/well_plants', 'vegetation'), ('/World/content/streets/park_paths', 'sidewalk'), ('/World/content/streets/fences', 'fence'), ('/World/content/streets/leaf_litter', 'vegetation'),
                   ('/World/content/streets/wires', 'power_line'), ('/World/content/streets/trolley_wires', 'trolley_wire'),
                   ('/World/content/backdrop/terrain', 'terrain'), ('/World/content/backdrop/city', 'distant_building'),
                   ('/World/content/backdrop/sutro_tower', 'distant_building'), ('/World/content/backdrop/houses', 'distant_building'),
