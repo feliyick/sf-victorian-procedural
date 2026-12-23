@@ -166,9 +166,10 @@ function void red_kerb(vector a, e, n; float s0, s1, SWK, KH; float hx[], hz[], 
         paint(top, "markings", {0.70, 0.13, 0.11});
         float g0 = nb_height(k0.x, k0.z, hx, hz, hh, hr, tx, tz), g1 = nb_height(k1.x, k1.z, hx, hz, hh, hr, tx, tz);
         vector o = n * 0.006;
-        int fp[] = array(addpoint(0, set(k0.x, g0 + KH + 0.008, k0.z) + o), addpoint(0, set(k1.x, g1 + KH + 0.008, k1.z) + o),
-                         addpoint(0, set(k1.x, g1 - 0.01, k1.z) + o), addpoint(0, set(k0.x, g0 - 0.01, k0.z) + o));
-        vector fn = cross(point(0, "P", fp[1]) - point(0, "P", fp[0]), point(0, "P", fp[3]) - point(0, "P", fp[0]));
+        vector F0 = set(k0.x, g0 + KH + 0.008, k0.z) + o, F1 = set(k1.x, g1 + KH + 0.008, k1.z) + o;
+        vector F2 = set(k1.x, g1 - 0.01, k1.z) + o, F3 = set(k0.x, g0 - 0.01, k0.z) + o;
+        int fp[] = array(addpoint(0, F0), addpoint(0, F1), addpoint(0, F2), addpoint(0, F3));
+        vector fn = cross(F1 - F0, F3 - F0);          // from the positions: point(0, ...) reads the input, not new points
         int face = dot(fn, n) > 0 ? addprim(0, "poly", fp[0], fp[1], fp[2], fp[3]) : addprim(0, "poly", fp[0], fp[3], fp[2], fp[1]);   // same rule as dquad
         paint(face, "markings", {0.70, 0.13, 0.11});
     }
@@ -297,17 +298,18 @@ for (int hp = 0; hp < npoints(1); hp++) {
                 float xs2[] = array(XB[k], XB[k + 1]);
                 int nz = max(1, int(ceil(sb / 0.75)));                       // <= 0.75 m deep pieces: a deep setback on a
                 for (int kz = 0; kz < nz; kz++) {                             // hill no longer folds one 5 m quad
-                    int ids[];
+                    int ids[]; vector IP[];
                     float zz[] = array(sb * kz / nz, sb * (kz + 1) / nz);
                     foreach (float zq; zz) foreach (float xq; xs2) {
                         vector X = P + hxa * xq + f * zq;
                         float ysw = gh(X.x, X.z, hx, hz, hh, hr, tx, tz) + KH;
                         float sd = !hasg || xq <= gA - F || xq >= gB + F ? 0.0 : (xq < gA ? (xq - (gA - F)) / F : (xq > gB ? ((gB + F) - xq) / F : 1.0));
                         float zt = zq / sb;                                    // 0 at the facade, 1 at the lot line
-                        append(ids, addpoint(0, set(X.x, lerp(ysw, P.y, sd * lerp(1.0, KL, smooth(0, 1, zt))) + 0.004, X.z)));
+                        vector XP = set(X.x, lerp(ysw, P.y, sd * lerp(1.0, KL, smooth(0, 1, zt))) + 0.004, X.z);
+                        append(IP, XP); append(ids, addpoint(0, XP));
                     }
                     int pr = addprim(0, "poly", ids[0], ids[2], ids[3], ids[1]);
-                    vector e1 = point(0, "P", ids[1]) - point(0, "P", ids[0]), e2 = point(0, "P", ids[2]) - point(0, "P", ids[0]);
+                    vector e1 = IP[1] - IP[0], e2 = IP[2] - IP[0];   // positions, not point(0, ...) (that reads the input)
                     if (cross(e2, e1).y < 0) { removeprim(0, pr, 1); pr = addprim(0, "poly", ids[0], ids[1], ids[3], ids[2]); }
                     setprimgroup(0, "sidewalk", pr, 1); setprimattrib(0, "material", pr, "sidewalk");
                     setprimattrib(0, "Cd", pr, pow({0.74, 0.73, 0.70}, 2.2)); setprimattrib(0, "semantic_id", pr, 12);

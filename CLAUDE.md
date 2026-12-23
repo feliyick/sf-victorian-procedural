@@ -99,6 +99,8 @@ system around it, rendered in Karma/Solaris. Houdini **20.5.370**, **Apprentice 
 - Functions can't see snippet globals — pass arrays in.
 - `(name) - x` parses as a cast — drop the brackets.
 - Define functions before the snippet's statements.
+- `point(0, "P", id)` reads the node's **input**, not points made by `addpoint` in the same cook: keep the positions in
+  local vectors (a kerb built that way joined unrelated points into 900 m sheets in the distant city).
 
 ## Working through houdini-mcp
 The agent drives the open Houdini session through [houdini-mcp](https://github.com/feliyick/houdini-mcp)

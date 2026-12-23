@@ -20,6 +20,14 @@ function float hill_far(float x, z; float fx[], fz[], fh[], fr[]) {
     return h;
 }
 function float outside(float x, z, S) { return max(abs(x), abs(z)) - S * 0.5; }
+function float block_clear(vector c, U, V; float BW, BD, S) {      // how far the whole block (+ sidewalks) is outside the map
+    float m = 1e9;
+    for (int i = 0; i < 9; i++) for (int j = 0; j < 9; j++) {          // ~18 m apart: a map corner cannot slip between
+        vector p = c + U * ((i / 8.0 - 0.5) * (BW + 6.0)) + V * ((j / 8.0 - 0.5) * (BD + 6.0));
+        m = min(m, outside(p.x, p.z, S));
+    }
+    return m;
+}
 function float bd_h(float x, z, S; float hx[], hz[], hh[], hr[]; float tx, tz; float fx[], fz[], fh[], fr[]) {
     float w = smooth(0, 1, (outside(x, z, S) - 60) / 500);
     return nb_height(x, z, hx, hz, hh, hr, tx, tz) + w * (hill_far(x, z, fx, fz, fh, fr) + 6 * noise(set(x, 0, z) * 0.004));
@@ -119,7 +127,7 @@ float LODR = NL > 0 ? chf("lod_r") : 0.0;
 for (int bj = -nb; bj <= nb; bj++) for (int bi = -nb; bi <= nb; bi++) {
     vector c = U * (bi * pu + 37.0) + V * (bj * pv + 11.0);
     float dist = length(c);
-    if (dist > CR || outside(c.x, c.z, S) < max(BW, BD) * 0.6 + 30) continue;
+    if (dist > CR || block_clear(c, U, V, BW, BD, S) < 8.0) continue;   // the whole block >= 8 m past the map edge (was: centre test, left holes)
     if (dist < LODR) {
         // four sides: the two long ones run corner to corner, the block ends (cross streets) get their own short rows
         // between the long rows' depth (~20 m), so no end of a block shows a bare side wall; sidewalk + kerb + street trees
@@ -166,7 +174,10 @@ for (int bj = -nb; bj <= nb; bj++) for (int bi = -nb; bi <= nb; bi++) {
                 tagp(pr, "bd_city", "concrete", haze({0.66, 0.65, 0.62}, dist), 12);
                 int k0 = addpoint(0, set(B0.x, bd_h(B0.x, B0.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr) - 0.03, B0.z));
                 int k1 = addpoint(0, set(B1.x, bd_h(B1.x, B1.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr) - 0.03, B1.z));
-                vector T2 = point(0, "P", ids4[2]), T3 = point(0, "P", ids4[3]);
+                // kerb top = the sidewalk's outer edge (B1, B0). Not point(0, ...): that reads the INPUT geometry, not
+                // points added in this cook, and joined the kerb to unrelated points (900 m concrete sheets in the tele view)
+                vector T2 = set(B1.x, bd_h(B1.x, B1.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr) + 0.15, B1.z);
+                vector T3 = set(B0.x, bd_h(B0.x, B0.z, S, hx, hz, hh, hr, tx, tz, fx, fz, fh, fr) + 0.15, B0.z);
                 int pk = addprim(0, "poly", k0, k1, addpoint(0, T2), addpoint(0, T3));
                 tagp(pk, "bd_city", "concrete", haze({0.60, 0.59, 0.56}, dist), 12);
             }

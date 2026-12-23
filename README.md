@@ -80,7 +80,9 @@ Output per seed, `isaac_export/sf_seed<N>/` (Z-up, metersPerUnit 1, 60 fps):
 |---|---|
 | `scene.usd` | the static stage: houses (one labelled prim per object), streets, props, trees / lamps / distant houses as instances, lights, `time_of_day` variants (morning, midday, dusk, night, fog), the robot camera route |
 | `scene_fog.usda` | the same stage in fog with RTX fog render settings |
-| `traffic.usda`, `scene_traffic.usda` | moving cars (time-sampled, all-way stops at every corner) on top of the static stage |
+| `scene_traffic.usda` | **entry for live scenes**: `traffic.usd` + `wind.usd` over the static stage, as long as the robot camera walk |
+| `traffic.usd` | moving cars (time-sampled at 60 fps: car-following, all-way stops at every corner, one car at a time through each intersection) |
+| `wind.usd` | trees sway in gusts (each tree prototype rocks ~1° about its trunk base; `--no-wind` skips it) |
 | `people.json`, `people_commands.txt` | pedestrian walks along the sidewalks, as Isaac Sim people commands |
 | `walk_surface.usd` / `.json`, `robot_routes.json`, `addresses.json` | for the robot: where it can walk, its routes, every address |
 | `manifest.json` | counts, parameters, checks |
