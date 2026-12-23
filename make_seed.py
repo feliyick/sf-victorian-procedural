@@ -1,7 +1,7 @@
 """
 make_seed.py - one neighbourhood, end to end, from the command line (plain python 3; calls hython).
 
-    python3 make_seed.py --seed 5 [--set car_density=0.3 --set hills=5 ...] [--no-traffic] [--cars 14 --people 30]
+    python3 make_seed.py --seed 5 [--set car_density=0.3 --set hills=5 ...] [--no-traffic] [--cars 30 --people 30]
 
 Steps (each a separate hython process, stops at the first failure):
   1. build_neighbourhood.py   layout, streets, dressing, backdrop  -> SF_Neighbourhood_v1.hipnc + render/neighbourhood/plan_N.json
@@ -18,7 +18,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--seed', type=int, required=True)
 ap.add_argument('--set', action='append', default=[], metavar='NAME=VALUE')
 ap.add_argument('--no-traffic', action='store_true')
-ap.add_argument('--cars', type=int, default=14)
+ap.add_argument('--cars', type=int, default=30)
 ap.add_argument('--people', type=int, default=30)
 a = ap.parse_args()
 

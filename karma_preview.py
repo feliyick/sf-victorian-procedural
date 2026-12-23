@@ -15,6 +15,9 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--seed', type=int, default=4)
 ap.add_argument('--cam', default='')
 ap.add_argument('--frame', type=float, default=1)
+ap.add_argument('--range', type=int, nargs=3, metavar=('START', 'END', 'STEP'),
+                help='render a frame range in one session; --out gets the frame number (x.png -> x.0123.png)')
+ap.add_argument('--entry', default='scene.usd', help='stage file in the seed folder, e.g. scene_traffic.usda (moving cars + wind)')
 ap.add_argument('--eye', type=float, nargs=3)
 ap.add_argument('--target', type=float, nargs=3)
 ap.add_argument('--focal', type=float, default=18.0, help='mm on a 36 mm aperture (with --eye)')
@@ -44,7 +47,8 @@ if a.sky_set:
                                          old[tod]['mean_luminance'] / new[tod]['mean_luminance'])
 import hou
 
-scene = os.path.join(HERE, 'isaac_export', 'sf_seed%d' % a.seed, 'scene.usd')
+scene = os.path.join(HERE, 'isaac_export', 'sf_seed%d' % a.seed, a.entry)
+hou.setFps(60)                                  # the export's timeCodesPerSecond: frame N = time code N
 _man = os.path.join(os.path.dirname(scene), 'manifest.json')
 ROOMGLOW = json.load(open(_man)).get('room_glow_by_time_of_day', {}) if os.path.exists(_man) else {}
 LITHOUSES = json.load(open(_man)).get('room_lit_houses', {}) if os.path.exists(_man) else {}
@@ -167,8 +171,18 @@ kr.parm('resolutionx').set(a.res[0]); kr.parm('resolutiony').set(a.res[1])
 for p in ('samplesperpixel', 'karma_samplesperpixel'):
     if kr.parm(p): kr.parm(p).set(a.spp)
 out = os.path.abspath(a.out); os.makedirs(os.path.dirname(out), exist_ok=True)
-kr.parm('picture').set(out)
-hou.setFrame(a.frame)
 rop = kr.node('rop')
-(rop.render(frame_range=(a.frame, a.frame), verbose=False) if rop else kr.parm('execute').pressButton())
-print(out, os.path.exists(out))
+if a.range:
+    base, ext = os.path.splitext(out)
+    fr = list(range(a.range[0], a.range[1] + 1, a.range[2]))
+    for f in fr:                                # one frame per Execute, like the single-frame path
+        kr.parm('picture').set('%s.%04d%s' % (base, f, ext))
+        hou.setFrame(f)
+        (rop.render(frame_range=(f, f), verbose=False) if rop else kr.parm('execute').pressButton())
+    done = sum(os.path.exists('%s.%04d%s' % (base, f, ext)) for f in fr)
+    print(base + '.####' + ext, done, 'of', len(fr), 'frames')
+else:
+    kr.parm('picture').set(out)
+    hou.setFrame(a.frame)
+    (rop.render(frame_range=(a.frame, a.frame), verbose=False) if rop else kr.parm('execute').pressButton())
+    print(out, os.path.exists(out))

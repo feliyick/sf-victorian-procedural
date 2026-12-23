@@ -2,7 +2,7 @@
 traffic_people.py - moving traffic and pedestrian routes for one seed (hython; deterministic per seed; re-runnable).
 
 Run after build_neighbourhood.py + export_neighbourhood_isaac.py for the same seed:
-    hython traffic_people.py --seed 5 [--cars 14] [--people 30] [--seconds S (default: the scene's own length, i.e. the robot walk)]
+    hython traffic_people.py --seed 5 [--cars 30] [--people 30] [--seconds S (default: the scene's own length, i.e. the robot walk)]
 
 Writes into isaac_export/sf_seed<N>/:
   traffic.usd           moving cars: the same car assets as the parked ones (CC BY 4.0, credited in README) (native instances, labelled "car"),
@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
 ap.add_argument('--seed', type=int, required=True)
 ap.add_argument('--hip', default=os.path.join(HERE, 'SF_Neighbourhood_v1.hipnc'))
-ap.add_argument('--cars', type=int, default=14)
+ap.add_argument('--cars', type=int, default=30)
 ap.add_argument('--people', type=int, default=30)
 ap.add_argument('--no-wind', action='store_true', help='skip wind.usd (tree sway)')
 ap.add_argument('--wind-deg', type=float, default=0.9, help='tree sway amplitude, degrees')
