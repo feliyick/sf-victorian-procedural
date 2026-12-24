@@ -25,9 +25,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
 ap.add_argument('--seed', type=int, default=4)
 ap.add_argument('--out', default=None)
-ap.add_argument('--mtlx', default=os.path.join(HERE, 'materials', 'house_materials_v22_isaac.mtlx'),
+ap.add_argument('--mtlx', default=os.path.join(HERE, 'materials', 'house_materials_v23_isaac.mtlx'),
                 help='the MaterialX the MDL was generated from (build_materials.py --isaac: dimmer room boxes, sheer as transmission)')
-ap.add_argument('--mdl', default=os.path.join(HERE, 'materials', 'mdl_isaac_v22'),
+ap.add_argument('--mdl', default=os.path.join(HERE, 'materials', 'mdl_isaac_v23'),
                 help='Isaac-compatible MDL (materials/build_mdl.py --no-support --isaac-compat, MaterialX 1.39.5)')
 ap.add_argument('--sky', default='photo', choices=('photo', 'clouds', 'gradient'),
                 help='dome sky set: photo = CC0 Poly Haven pure skies (materials/make_photo_skies.py; sun clamped, dome turned '

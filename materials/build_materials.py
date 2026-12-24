@@ -183,6 +183,12 @@ lawn_col = cmul(cd, lawn_tone)
 lawn_col = mixc(cmul((0.42, 0.38, 0.20), lawn_tone), lawn_col, mul(dry, 0.55))     # dry patches: straw
 material('lawn', base_color=lawn_col, specular=F(0.2), specular_roughness=add(mul(blade, 0.15), 0.7))
 
+# v23: cars. They used the house door (full mirror clear coat) and roof (shingle courses + slope noise) looks, which
+# Isaac rendered as black / white mirror camouflage. Car paint = the car's own colour (Cd) with a soft, light clear
+# coat; plastic / tyres / interior = matte.
+material('car_paint', base_color=cd, specular=F(0.5), specular_roughness=F(0.35), coat=F(0.25), coat_roughness=F(0.2))
+material('car_plastic', base_color=cd, specular=F(0.3), specular_roughness=F(0.65))
+
 # ---------------- garage: painted metal with rust at the bottom ----------------
 section('garage door: clean painted metal, only a faint darkening at the street')
 dirt_col   = cmul(cd, 0.8)                                                # same paint, slightly darker

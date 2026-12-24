@@ -13,7 +13,7 @@ object car_000/geo), with domain randomisation baked per variant:
     library/props/cars.json                        per model: name, length, street weight, credits
 
 Materials stay the project's own (no textures, nothing new for Karma or Isaac): every glTF material is mapped to a role
-    paint -> door (clear-coated, colour from Cd)      glass -> glass_dark      tyre / plastic / interior -> roof
+    paint -> car_paint (soft clear coat, colour from Cd)   glass -> glass_dark   tyre / plastic / interior -> car_plastic (v23)
     chrome / bright metal / lights -> metal
 and its glTF colour (baseColor factor x texture, sampled per vertex) is baked into vertex Cd.
 street_dress.vfl picks a model by weight (spare parms car_len / car_w, set by build_neighbourhood.py from cars.json).
@@ -27,7 +27,7 @@ OUT = os.path.join(HERE, 'library', 'props')
 # faces -x after the length is laid along x. Credits: Sketchfab model pages (CC BY 4.0).
 CARS = [
     dict(uid='3a602469d7874d1397efa67182198705', name='Tesla Model 3', author='wintrez', L=4.69, w=1.4, paint=['carpaint']),
-    dict(uid='54c227442c4b42dfbaa25e474ad9d736', name='2018 Honda Accord', author='roflowhale', L=4.88, w=1.0, paint=[]),
+    dict(uid='54c227442c4b42dfbaa25e474ad9d736', name='2018 Honda Accord', author='roflowhale', L=4.88, w=1.0, paint=[], baked=['material_0']),   # one textured material: keep its own colours
     dict(uid='4e261bd2d93a438ebdabf8cc6b41cf58', name='Nissan Sentra B17', author='Davidson (a0930582398)', L=4.62, w=1.0, paint=['wire_008008136_3'], flip=1),
     dict(uid='55aa80115ee04aa79c802f3baf454326', name='Chevrolet Malibu Premier 2022', author='Type_S', L=4.93, w=0.8, paint=['malibupaint']),
     dict(uid='b9604dd71c6546ec842702682019492a', name='Honda Civic Type R -98', author='tiedtke', L=4.18, w=1.0, paint=['Body_MAT']),
@@ -70,14 +70,17 @@ def unpack(glb, texdir):
     return out
 
 
+BAKED = set()
 def role(name, m, paint):
     n = name.lower(); f = m['factor']; lum = 0.3 * f[0] + 0.6 * f[1] + 0.1 * f[2]
     if name in paint: return 'paint'
+    if name in BAKED: return 'baked'
     if re.search(r'light|lamp|hl_|brake|tail|indicator|signal|reflector', n): return 'light'
     if re.search(r'glass|window|windshield|skl', n) or m['alpha'] == 'BLEND': return 'glass'
     if re.search(r'tire|tyre|rubber', n): return 'tyre'
     if re.search(r'chrome|silver|rim|mirror|alu|metal', n) and (lum > 0.25 or m['tex']): return 'chrome'
-    return 'chrome' if m['metallic'] > 0.5 and lum > 0.25 else 'plastic'
+    # a textured material's metallic factor is usually a baked atlas (body + trim), not chrome: only untextured parts
+    return 'chrome' if m['metallic'] > 0.5 and lum > 0.25 and not m['tex'] else 'plastic'
 
 
 BAKE = r'''
@@ -128,6 +131,7 @@ def build(idx, cars_json, sheet_geo=None):
     red.parm('seamattribs').set('uv shop_materialpath')
     # ---- roles + glTF colour per primitive
     py = g.createNode('python', 'roles'); py.setInput(0, red)
+    BAKED.clear(); BAKED.update(car.get('baked', []))
     meta = {k: dict(v, role=role(k, v, car['paint'])) for k, v in mats.items()}
     py.parm('python').set('''
 import hou, json
@@ -156,8 +160,8 @@ geo.setPrimStringAttribValues("tex", tx); geo.setPrimStringAttribValues("role", 
     H = rot.geometry().boundingBox().sizevec()[1]; bk.parm('height').set(H)
     fin = g.createNode('attribwrangle', 'tidy'); fin.setInput(0, bk); fin.parm('class').set(1)
     fin.parm('snippet').set('string r = s@role;\n'
-                            's@material = r == "paint" ? "door" : (r == "glass" ? "glass_dark" : '
-                            '((r == "chrome" || r == "light") ? "metal" : "roof"));\n'
+                            's@material = (r == "paint" || r == "baked") ? "car_paint" : (r == "glass" ? "glass_dark" : '
+                            '((r == "chrome" || r == "light") ? "metal" : "car_plastic"));\n'
                             'i@semantic_id = 17; s@paint = "street"; s@path = "car_000/geo";')
     clean = g.createNode('attribdelete', 'clean'); clean.setInput(0, fin)
     clean.parm('primdel').set('tex role fac shop_materialpath name'); clean.parm('vtxdel').set('uv tangentu')

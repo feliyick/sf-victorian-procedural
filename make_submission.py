@@ -34,7 +34,7 @@ def skip(rel):
     if any(d in ('backup', 'debug', '__pycache__') for d in parts[:-1]): return True   # e.g. otls/backup/*.hdanc
     if parts[0] == 'third_party': return not rel.endswith('.md')          # credits only: the built props are in isaac_export
     if parts[0] == 'materials':                                            # the builders + the current versions only
-        keep = ('house_materials_v16.mtlx', 'house_materials_v22.mtlx', 'house_materials_v22_isaac.mtlx', 'mdl_isaac_v22')
+        keep = ('house_materials_v16.mtlx', 'house_materials_v23.mtlx', 'house_materials_v23_isaac.mtlx', 'mdl_isaac_v23')
         return not (rel.endswith('.py') or any(k in parts[1] for k in keep))
     return False
 files = [f for f in TOP if os.path.exists(os.path.join(HERE, f))]
