@@ -15,7 +15,7 @@ object car_000/geo), with domain randomisation baked per variant:
 Materials stay the project's own (no textures, nothing new for Karma or Isaac): every glTF material is mapped to a role
     paint -> car_paint (soft clear coat, colour from Cd)   glass -> glass_dark   tyre / plastic / interior -> car_plastic (v23)
     chrome / bright metal / lights -> metal
-and its glTF colour (baseColor factor x texture, sampled per vertex) is baked into vertex Cd.
+and its glTF colour (baseColor factor x texture, sampled per vertex) is baked into Cd, then averaged to one colour per face.
 street_dress.vfl picks a model by weight (spare parms car_len / car_w, set by build_neighbourhood.py from cars.json).
 """
 import argparse, json, math, os, re, struct, sys
@@ -165,6 +165,11 @@ geo.setPrimStringAttribValues("tex", tx); geo.setPrimStringAttribValues("role", 
                             'i@semantic_id = 17; s@paint = "street"; s@path = "car_000/geo";')
     clean = g.createNode('attribdelete', 'clean'); clean.setInput(0, fin)
     clean.parm('primdel').set('tex role fac shop_materialpath name'); clean.parm('vtxdel').set('uv tangentu')
+    # one colour per face (mean of its corners), like every other prop: Isaac RTX reads a faceVarying displayColor by
+    # point number, so per-corner colours land on the wrong faces (black / white camouflage on the body panels)
+    uni = g.createNode('attribpromote', 'cd_per_face'); uni.setInput(0, clean)
+    uni.parm('inname').set('Cd'); uni.parm('inclass').set(3); uni.parm('outclass').set(1); uni.parm('method').set(2)
+    clean = uni
     os.makedirs(OUT, exist_ok=True)
     rng = __import__('random').Random(1000 + idx)
     files = []
