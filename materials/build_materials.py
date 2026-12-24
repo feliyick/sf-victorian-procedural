@@ -168,6 +168,21 @@ material('room', base_color=cmul(cd, 0.22) if ISAAC else cd, specular=F(0.05), s
 material('plant', base_color=cd, specular=F(0.3), specular_roughness=F(0.5), subsurface=F(0.2),
          subsurface_color=cd, thin_walled=('boolean', 'true'))
 
+# v22: lawn (park ground, front / back gardens). The plain 'plant' look was one flat colour per 1-5 m cell; grass
+# reads from fine detail. World space (any axis up): blade speckle ~2.5 cm, clumps ~30 cm, mottling ~1.5 m, and a few
+# dry yellow-brown patches; the Cd colour (lush / dry cells, per-lot garden shade) still sets the overall tone.
+blade = node('cellnoise3d', 'float', 'lawnblade', position=node('multiply', 'vector3', 'Plblade', in1=Pw, in2=F(40.0)))
+clump = unit(node('fractal3d', 'float', 'lawnclump', position=node('multiply', 'vector3', 'Plclump', in1=Pw, in2=F(3.2)),
+                  octaves=('integer', 3), amplitude=F(1)))
+mottle = unit(node('fractal3d', 'float', 'lawnmottle', position=node('multiply', 'vector3', 'Plmot', in1=Pw, in2=F(0.65)),
+                   octaves=('integer', 3), amplitude=F(1)))
+dry = smooth(unit(node('fractal3d', 'float', 'lawndry', position=node('multiply', 'vector3', 'Pldry', in1=Pw, in2=F(0.12)),
+                       octaves=('integer', 2), amplitude=F(1))), 0.62, 0.78)
+lawn_tone = mul(mul(add(mul(blade, 0.45), 0.72), add(mul(clump, 0.45), 0.78)), add(mul(mottle, 0.3), 0.85))
+lawn_col = cmul(cd, lawn_tone)
+lawn_col = mixc(cmul((0.42, 0.38, 0.20), lawn_tone), lawn_col, mul(dry, 0.55))     # dry patches: straw
+material('lawn', base_color=lawn_col, specular=F(0.2), specular_roughness=add(mul(blade, 0.15), 0.7))
+
 # ---------------- garage: painted metal with rust at the bottom ----------------
 section('garage door: clean painted metal, only a faint darkening at the street')
 dirt_col   = cmul(cd, 0.8)                                                # same paint, slightly darker

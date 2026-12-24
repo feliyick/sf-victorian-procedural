@@ -25,9 +25,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
 ap.add_argument('--seed', type=int, default=4)
 ap.add_argument('--out', default=None)
-ap.add_argument('--mtlx', default=os.path.join(HERE, 'materials', 'house_materials_v21_isaac.mtlx'),
+ap.add_argument('--mtlx', default=os.path.join(HERE, 'materials', 'house_materials_v22_isaac.mtlx'),
                 help='the MaterialX the MDL was generated from (build_materials.py --isaac: dimmer room boxes, sheer as transmission)')
-ap.add_argument('--mdl', default=os.path.join(HERE, 'materials', 'mdl_isaac_v21'),
+ap.add_argument('--mdl', default=os.path.join(HERE, 'materials', 'mdl_isaac_v22'),
                 help='Isaac-compatible MDL (materials/build_mdl.py --no-support --isaac-compat, MaterialX 1.39.5)')
 ap.add_argument('--sky', default='photo', choices=('photo', 'clouds', 'gradient'),
                 help='dome sky set: photo = CC0 Poly Haven pure skies (materials/make_photo_skies.py; sun clamped, dome turned '
@@ -285,7 +285,7 @@ for (int j = 0; j < N; j++) for (int i = 0; i < N; i++) {
         int lawn = sinp[s00] || sinp[s01] || sinp[s11] || sinp[s10];
         int q = addprim(0, "poly", sp[s00], sp[s01], sp[s11], sp[s10]);
         setprimattrib(0, "path", q, lawn ? "World/content/parks/ground/geo" : "World/content/ground/road/geo");
-        setprimattrib(0, "material", q, lawn ? "plant" : "asphalt");
+        setprimattrib(0, "material", q, lawn ? "lawn" : "asphalt");
         setprimattrib(0, "semantic_id", q, lawn ? 13 : 11);
         setprimattrib(0, "Cd", q, lawn ? grass_cd(x0 + cs * (a + 0.5) / SUB, z0 + cs * (b + 0.5) / SUB) : ROAD);
     }
@@ -298,7 +298,7 @@ keepg = gw
 # gardens (yards) from the plan, slightly above ground
 yd = tmp.createNode('attribwrangle', 'gardens'); yd.setInput(0, geo.node('OUT_PLAN')); yd.parm('class').set(1)
 yd.parm('snippet').set('if (!inprimgroup(0, "yards", @primnum)) { removeprim(0, @primnum, 1); return; }\n'
-                       's@path = "World/content/gardens/geo"; s@material = "plant"; v@Cd = lerp({0.20, 0.38, 0.12}, {0.36, 0.42, 0.17}, float(rand(@primnum * 7 + 3))) * fit01(float(rand(@primnum * 13 + 1)), 0.85, 1.1); i@semantic_id = 13;\n'
+                       's@path = "World/content/gardens/geo"; s@material = "lawn"; v@Cd = lerp({0.20, 0.38, 0.12}, {0.36, 0.42, 0.17}, float(rand(@primnum * 7 + 3))) * fit01(float(rand(@primnum * 13 + 1)), 0.85, 1.1); i@semantic_id = 13;\n'
                        'int pts[] = primpoints(0, @primnum); foreach (int p; pts) { vector P = point(0, "P", p); setpointattrib(0, "P", p, P + {0, %.4f, 0}); }' % ctrl.evalParm('kerb_h'))   # yards flush with the sidewalk top
 # streets: sidewalk / kerb / hill road from OUT_STREETS
 sw = tmp.createNode('attribwrangle', 'streets'); sw.setInput(0, geo.node('OUT_STREETS')); sw.parm('class').set(1)
@@ -456,7 +456,7 @@ for (int pr = 0; pr < np; pr++) {
 for (int pr = 0; pr < np; pr++) removeprim(0, pr, 1);                 // keep only the fill
 '''.replace('float tx = detail(0, "tilt_x")', 'float KHF = %.4f; float tx = detail(0, "tilt_x")' % ctrl.evalParm('kerb_h')))
 bfa = tmp.createNode('attribwrangle', 'block_fill_attrs'); bfa.setInput(0, bf); bfa.parm('class').set(1)
-bfa.parm('snippet').set('s@path = "World/content/gardens/geo"; s@material = "plant"; v@Cd = lerp({0.20, 0.38, 0.12}, {0.36, 0.42, 0.17}, float(rand(@primnum * 7 + 3))) * fit01(float(rand(@primnum * 13 + 1)), 0.85, 1.1); i@semantic_id = 13;')
+bfa.parm('snippet').set('s@path = "World/content/gardens/geo"; s@material = "lawn"; v@Cd = lerp({0.20, 0.38, 0.12}, {0.36, 0.42, 0.17}, float(rand(@primnum * 7 + 3))) * fit01(float(rand(@primnum * 13 + 1)), 0.85, 1.1); i@semantic_id = 13;')
 parts = [keepg, yd, bfa, sw]
 if geo.node('OUT_BACKDROP'):
     bdw = tmp.createNode('attribwrangle', 'backdrop'); bdw.setInput(0, geo.node('OUT_BACKDROP')); bdw.parm('class').set(1)

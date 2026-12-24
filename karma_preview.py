@@ -6,7 +6,7 @@ karma_preview.py - Karma still of an Isaac export (isaac_export/sf_seed<N>/scene
     hython karma_preview.py --seed 4 --eye x y z --target x y z --out ...      (world, Z-up, metres)
 
 The export binds MDL looks (Isaac). Here every material subset is re-bound to the same-named material of
---mtlx (default materials/house_materials_v21.mtlx, Karma), instances are made editable, and the export's own (Isaac-calibrated) sun
+--mtlx (default materials/house_materials_v22.mtlx, Karma), instances are made editable, and the export's own (Isaac-calibrated) sun
 + sky dome light it, scaled by --light-scale.
 """
 import argparse, math, os, sys
@@ -22,7 +22,7 @@ ap.add_argument('--eye', type=float, nargs=3)
 ap.add_argument('--target', type=float, nargs=3)
 ap.add_argument('--focal', type=float, default=18.0, help='mm on a 36 mm aperture (with --eye)')
 ap.add_argument('--out', required=True)
-ap.add_argument('--mtlx', default=os.path.join(HERE, 'materials', 'house_materials_v21.mtlx'))
+ap.add_argument('--mtlx', default=os.path.join(HERE, 'materials', 'house_materials_v22.mtlx'))
 ap.add_argument('--res', type=int, nargs=2, default=(1280, 720))
 ap.add_argument('--spp', type=int, default=48)
 ap.add_argument('--dome-rx', type=float, default=90.0, help='Karma maps a dome latlong Y-up; the Z-up export needs it turned (Isaac does this itself)')

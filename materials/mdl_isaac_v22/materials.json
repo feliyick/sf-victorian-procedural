@@ -1,0 +1,114 @@
+{
+ "siding": {
+  "module": "siding.mdl",
+  "subIdentifier": "siding"
+ },
+ "trim": {
+  "module": "trim.mdl",
+  "subIdentifier": "trim"
+ },
+ "sash": {
+  "module": "sash.mdl",
+  "subIdentifier": "sash"
+ },
+ "door": {
+  "module": "door.mdl",
+  "subIdentifier": "door"
+ },
+ "glass": {
+  "module": "glass.mdl",
+  "subIdentifier": "glass"
+ },
+ "glass_dark": {
+  "module": "glass_dark.mdl",
+  "subIdentifier": "glass_dark"
+ },
+ "curtain": {
+  "module": "curtain.mdl",
+  "subIdentifier": "curtain"
+ },
+ "curtain_sheer": {
+  "module": "curtain_sheer.mdl",
+  "subIdentifier": "curtain_sheer"
+ },
+ "room": {
+  "module": "room.mdl",
+  "subIdentifier": "room"
+ },
+ "plant": {
+  "module": "plant.mdl",
+  "subIdentifier": "plant"
+ },
+ "lawn": {
+  "module": "lawn.mdl",
+  "subIdentifier": "lawn"
+ },
+ "garage": {
+  "module": "garage.mdl",
+  "subIdentifier": "garage"
+ },
+ "iron": {
+  "module": "iron.mdl",
+  "subIdentifier": "iron"
+ },
+ "granite": {
+  "module": "granite.mdl",
+  "subIdentifier": "granite"
+ },
+ "marble": {
+  "module": "marble.mdl",
+  "subIdentifier": "marble"
+ },
+ "shingle": {
+  "module": "shingle.mdl",
+  "subIdentifier": "shingle"
+ },
+ "roof": {
+  "module": "roof.mdl",
+  "subIdentifier": "roof"
+ },
+ "concrete": {
+  "module": "concrete.mdl",
+  "subIdentifier": "concrete"
+ },
+ "asphalt": {
+  "module": "asphalt.mdl",
+  "subIdentifier": "asphalt"
+ },
+ "sidewalk": {
+  "module": "sidewalk.mdl",
+  "subIdentifier": "sidewalk"
+ },
+ "soil": {
+  "module": "soil.mdl",
+  "subIdentifier": "soil"
+ },
+ "bark": {
+  "module": "bark.mdl",
+  "subIdentifier": "bark"
+ },
+ "leaf": {
+  "module": "leaf.mdl",
+  "subIdentifier": "leaf"
+ },
+ "metal": {
+  "module": "metal.mdl",
+  "subIdentifier": "metal"
+ },
+ "street_paint": {
+  "module": "street_paint.mdl",
+  "subIdentifier": "street_paint"
+ },
+ "lamp": {
+  "module": "lamp.mdl",
+  "subIdentifier": "lamp"
+ },
+ "clouds": {
+  "module": "clouds.mdl",
+  "subIdentifier": "clouds"
+ },
+ "sky": {
+  "module": "sky.mdl",
+  "subIdentifier": "sky"
+ }
+}
