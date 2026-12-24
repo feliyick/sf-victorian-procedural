@@ -95,6 +95,7 @@ Output per seed, `isaac_export/sf_seed<N>/` (Z-up, metersPerUnit 1, 60 fps):
 | `build_house_library.py`, `library_front_profile.py`, `lod_kit.py` | the house library, its ground-level front profiles, simplified distant houses |
 | `plant_kit.py`, `street_kit.py`, `car_kit.py`, `sign_kit.py`, `pole_kit.py`, `stair_kit.py`, `tree_kit.py` | props |
 | `make_seed.py`, `make_submission.py` | one seed end to end; pack seeds + assets + docs into one zip (`--dry-run` lists it) |
+| `label_preview.py`, `label_decode.py` | free local preview of synthetic-data labels (Karma flat-colour passes from the same `semantics:labels:class` Replicator reads): class + instance maps and COCO boxes per frame |
 
 Third-party assets: Poly Haven plants and skies (CC0) and car models (CC BY 4.0, attribution in
 `third_party/cars/CREDITS.md`); each folder in `third_party/` has its `CREDITS.md`.

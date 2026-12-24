@@ -13,6 +13,17 @@
 // =====================================================================
 #include "nb_lib.h"
 
+// is a point inside the contour ring? (the ring is N points at even bearings round the peak pk)
+function int in_ring(vector p, pk; vector ring[]) {
+    int N = len(ring);
+    if (N == 0) return 0;
+    vector d = p - pk; d.y = 0;
+    float t = atan2(d.z, d.x); if (t < 0) t += 2 * M_PI;
+    float f = t / (2 * M_PI) * N;
+    int k0 = int(floor(f)) % N, k1 = (k0 + 1) % N;
+    vector a = ring[k0] - pk, b = ring[k1] - pk; a.y = 0; b.y = 0;
+    return length(d) < lerp(length(a), length(b), f - floor(f));
+}
 // distance from a point to the contour ring (XZ)
 function float ring_dist(vector p; vector ring[]) {
     float best = 1e9;
@@ -79,8 +90,10 @@ vector av_o = set((rand(seed * 101 + 92) - 0.5) * S * 0.3, 0, (rand(seed * 101 +
 // ---------- contour road round the tallest hill ----------
 float hc = 0;
 vector ring[];
+vector ring_c = 0;                       // the peak the ring goes round
 if (nh > 0) {
     vector pk = set(hx[top], 0, hz[top]);
+    ring_c = pk;
     float base = 1e9;
     for (int k = 0; k < 16; k++) {
         float t = 2 * M_PI * k / 16;
@@ -129,7 +142,7 @@ for (int g = 0; g < 2; g++) {
         // park? (too steep, on the hilltop, or a random square)
         float slope = nb_slope(c.x, c.z, hx, hz, hh, hr, tilt_x, tilt_z);
         float yc = nb_height(c.x, c.z, hx, hz, hh, hr, tilt_x, tilt_z);
-        int park = slope > max_grade || (hc > 0 && yc > hc) || rand(seed * 977 + block_id * 13 + g) < park_p;
+        int park = slope > max_grade || (hc > 0 && yc > hc && in_ring(c, ring_c, ring)) || rand(seed * 977 + block_id * 13 + g) < park_p;
         // blocks the contour road passes through become hillside green (lots there are dropped anyway)
         if (!park && len(ring) > 0) {
             // does the road actually pass through this block? (a ring point inside the block, in block coordinates)
@@ -187,7 +200,7 @@ for (int g = 0; g < 2; g++) {
                     }
                     vector fm = (f0 + f1) * 0.5;
                     float gy0 = nb_height(fm.x, fm.z, hx, hz, hh, hr, tilt_x, tilt_z);
-                    if (ok && !(hc > 0 && gy0 > hc)) {
+                    if (ok && !(hc > 0 && gy0 > hc && in_ring(fm, ring_c, ring))) {
                         int lp = addprim(0, "poly");
                         foreach (vector q; lc) addvertex(0, lp, addpoint(0, set(q.x, nb_height(q.x, q.z, hx, hz, hh, hr, tilt_x, tilt_z) + 0.05, q.z)));
                         setprimgroup(0, "lots", lp, 1);
