@@ -232,30 +232,63 @@ print('house assets: %d variants used, %d newly exported (%.0fs)' % (len(used), 
 # ---------------------------------------------------------------- 2. ground, streets, gardens, parks, trees (one SOP stream)
 GROUND = r'''
 #include "nb_lib.h"
+// inside any park polygon (convex)?
+function int in_parks(float cx, cz; vector parkpts[]; int ps[], pn[]) {
+    for (int k = 0; k < len(ps); k++) { int pos = 0, neg = 0;
+        for (int e = 0; e < pn[k]; e++) { vector a = parkpts[ps[k] + e], b = parkpts[ps[k] + (e + 1) % pn[k]];
+            float cr = (b.x - a.x) * (cz - a.z) - (b.z - a.z) * (cx - a.x); if (cr > 0) pos = 1; else neg = 1; }
+        if (!(pos && neg)) return 1; }
+    return 0;
+}
+// lawn colour: clumps (a few m) over lush / dry patches (tens of m)
+function vector grass_cd(float x, z) {
+    float gn = noise(set(x, 0, z) * 0.045 + 3.1) * 0.7 + noise(set(x, 0, z) * 0.18 + 7.7) * 0.3;
+    vector c = lerp({0.17, 0.34, 0.10}, {0.40, 0.42, 0.18}, smooth(0.45, 0.72, gn));
+    float cl = noise(set(x, 0, z) * 0.55 + 11.3) - 0.5;                 // clumps
+    float fn = noise(set(x, 0, z) * 1.3 + 5.2) - 0.5;                   // finer mottling
+    return c * (1.0 + cl * 0.45 + fn * 0.25);
+}
 float hx[] = detail(0, "hill_x"), hz[] = detail(0, "hill_z"), hh[] = detail(0, "hill_h"), hr[] = detail(0, "hill_r");
-float tx = detail(0, "tilt_x"), tz = detail(0, "tilt_z"); float S = chf("size"); int N = 150;
+float tx = detail(0, "tilt_x"), tz = detail(0, "tilt_z"); float S = chf("size"); int N = 150, SUB = 4;
 vector parkpts[]; int ps[], pn[];
 for (int pr = 0; pr < nprimitives(0); pr++) if (inprimgroup(0, "parks", pr)) {
     int pp[] = primpoints(0, pr); append(ps, len(parkpts)); append(pn, len(pp));
     foreach (int p; pp) { vector P = point(0, "P", p); append(parkpts, P); } }
 for (int pr = 0; pr < nprimitives(0); pr++) removeprim(0, pr, 1);      // keep only the ground made here
-int ids[];
+vector ROAD = {0.06, 0.06, 0.065};
+int ids[]; int inp[];
 for (int j = 0; j <= N; j++) for (int i = 0; i <= N; i++) {
     float x = -S * 0.5 + S * i / N, z = -S * 0.5 + S * j / N;
-    append(ids, addpoint(0, set(x, nb_height(x, z, hx, hz, hh, hr, tx, tz) - 0.02, z))); }
+    int pt = addpoint(0, set(x, nb_height(x, z, hx, hz, hh, hr, tx, tz) - 0.02, z));
+    append(ids, pt); append(inp, in_parks(x, z, parkpts, ps, pn)); }
+float cs = S / N;
 for (int j = 0; j < N; j++) for (int i = 0; i < N; i++) {
-    int q = addprim(0, "poly", ids[j * (N + 1) + i], ids[(j + 1) * (N + 1) + i], ids[(j + 1) * (N + 1) + i + 1], ids[j * (N + 1) + i + 1]);
-    float cx = -S * 0.5 + S * (i + 0.5) / N, cz = -S * 0.5 + S * (j + 0.5) / N; int inpark = 0;
-    for (int k = 0; k < len(ps) && !inpark; k++) { int pos = 0, neg = 0;
-        for (int e = 0; e < pn[k]; e++) { vector a = parkpts[ps[k] + e], b = parkpts[ps[k] + (e + 1) % pn[k]];
-            float cr = (b.x - a.x) * (cz - a.z) - (b.z - a.z) * (cx - a.x); if (cr > 0) pos = 1; else neg = 1; }
-        if (!(pos && neg)) inpark = 1; }
-    setprimattrib(0, "path", q, inpark ? "World/content/parks/ground/geo" : "World/content/ground/road/geo");
-    setprimattrib(0, "material", q, inpark ? "plant" : "asphalt");
-    float gn = noise(set(cx, 0, cz) * 0.045 + 3.1) * 0.7 + noise(set(cx, 0, cz) * 0.18 + 7.7) * 0.3;   // lush / dry lawn patches
-    vector grass = lerp({0.17, 0.34, 0.10}, {0.40, 0.42, 0.18}, smooth(0.45, 0.72, gn));
-    setprimattrib(0, "Cd", q, inpark ? grass : {0.06, 0.06, 0.065});
-    setprimattrib(0, "semantic_id", q, inpark ? 13 : 11);
+    int c00 = j * (N + 1) + i, c01 = (j + 1) * (N + 1) + i, c11 = (j + 1) * (N + 1) + i + 1, c10 = j * (N + 1) + i + 1;
+    float x0 = -S * 0.5 + cs * i, z0 = -S * 0.5 + cs * j;
+    int anyp = inp[c00] || inp[c01] || inp[c11] || inp[c10] || in_parks(x0 + cs * 0.5, z0 + cs * 0.5, parkpts, ps, pn);
+    if (!anyp) {                                                        // plain road / ground cell
+        int q = addprim(0, "poly", ids[c00], ids[c01], ids[c11], ids[c10]);
+        setprimattrib(0, "path", q, "World/content/ground/road/geo"); setprimattrib(0, "material", q, "asphalt");
+        setprimattrib(0, "semantic_id", q, 11); setprimattrib(0, "Cd", q, ROAD);
+        continue;
+    }
+    // park or park edge: 4 x 4 sub-cells with their own lawn colour; a sub-cell is lawn if any corner is in a park
+    // (the lawn then runs under the sidewalk instead of leaving asphalt notches along the park edge)
+    int sp[]; int sinp[];
+    for (int b = 0; b <= SUB; b++) for (int a = 0; a <= SUB; a++) {
+        float x = x0 + cs * a / SUB, z = z0 + cs * b / SUB;
+        int pt = addpoint(0, set(x, nb_height(x, z, hx, hz, hh, hr, tx, tz) - 0.02, z));
+        int ip = in_parks(x, z, parkpts, ps, pn);
+        append(sp, pt); append(sinp, ip); }
+    for (int b = 0; b < SUB; b++) for (int a = 0; a < SUB; a++) {
+        int s00 = b * (SUB + 1) + a, s01 = (b + 1) * (SUB + 1) + a, s11 = (b + 1) * (SUB + 1) + a + 1, s10 = b * (SUB + 1) + a + 1;
+        int lawn = sinp[s00] || sinp[s01] || sinp[s11] || sinp[s10];
+        int q = addprim(0, "poly", sp[s00], sp[s01], sp[s11], sp[s10]);
+        setprimattrib(0, "path", q, lawn ? "World/content/parks/ground/geo" : "World/content/ground/road/geo");
+        setprimattrib(0, "material", q, lawn ? "plant" : "asphalt");
+        setprimattrib(0, "semantic_id", q, lawn ? 13 : 11);
+        setprimattrib(0, "Cd", q, lawn ? grass_cd(x0 + cs * (a + 0.5) / SUB, z0 + cs * (b + 0.5) / SUB) : ROAD);
+    }
 }
 '''
 gw = tmp.createNode('attribwrangle', 'ground'); gw.setInput(0, geo.node('OUT_PLAN')); gw.parm('class').set(0)
@@ -265,7 +298,7 @@ keepg = gw
 # gardens (yards) from the plan, slightly above ground
 yd = tmp.createNode('attribwrangle', 'gardens'); yd.setInput(0, geo.node('OUT_PLAN')); yd.parm('class').set(1)
 yd.parm('snippet').set('if (!inprimgroup(0, "yards", @primnum)) { removeprim(0, @primnum, 1); return; }\n'
-                       's@path = "World/content/gardens/geo"; s@material = "plant"; v@Cd = {0.24, 0.42, 0.15}; i@semantic_id = 13;\n'
+                       's@path = "World/content/gardens/geo"; s@material = "plant"; v@Cd = lerp({0.20, 0.38, 0.12}, {0.36, 0.42, 0.17}, float(rand(@primnum * 7 + 3))) * fit01(float(rand(@primnum * 13 + 1)), 0.85, 1.1); i@semantic_id = 13;\n'
                        'int pts[] = primpoints(0, @primnum); foreach (int p; pts) { vector P = point(0, "P", p); setpointattrib(0, "P", p, P + {0, %.4f, 0}); }' % ctrl.evalParm('kerb_h'))   # yards flush with the sidewalk top
 # streets: sidewalk / kerb / hill road from OUT_STREETS
 sw = tmp.createNode('attribwrangle', 'streets'); sw.setInput(0, geo.node('OUT_STREETS')); sw.parm('class').set(1)
@@ -423,7 +456,7 @@ for (int pr = 0; pr < np; pr++) {
 for (int pr = 0; pr < np; pr++) removeprim(0, pr, 1);                 // keep only the fill
 '''.replace('float tx = detail(0, "tilt_x")', 'float KHF = %.4f; float tx = detail(0, "tilt_x")' % ctrl.evalParm('kerb_h')))
 bfa = tmp.createNode('attribwrangle', 'block_fill_attrs'); bfa.setInput(0, bf); bfa.parm('class').set(1)
-bfa.parm('snippet').set('s@path = "World/content/gardens/geo"; s@material = "plant"; v@Cd = {0.24, 0.42, 0.15}; i@semantic_id = 13;')
+bfa.parm('snippet').set('s@path = "World/content/gardens/geo"; s@material = "plant"; v@Cd = lerp({0.20, 0.38, 0.12}, {0.36, 0.42, 0.17}, float(rand(@primnum * 7 + 3))) * fit01(float(rand(@primnum * 13 + 1)), 0.85, 1.1); i@semantic_id = 13;')
 parts = [keepg, yd, bfa, sw]
 if geo.node('OUT_BACKDROP'):
     bdw = tmp.createNode('attribwrangle', 'backdrop'); bdw.setInput(0, geo.node('OUT_BACKDROP')); bdw.parm('class').set(1)
@@ -439,6 +472,10 @@ tl = hou.node('/stage').createNode('sopimport'); tl.parm('soppath').set(tag.path
 for k, v in (('enable_partitionattribs', 1), ('partitionattribs', 'material'), ('enable_attribs', 1), ('attribs', ATTRS),
              ('enable_packedhandling', 1), ('packedhandling', 'pointinstancer')):
     tl.parm(k).set(v)
+if gl.stage() is None or tl.stage() is None:                         # say which node failed instead of a NoneType error
+    for n in [gl, tl, mg] + parts + [n for n in tmp.children()]:
+        if n.errors(): print('ERROR', n.path(), n.errors()[0][:1500])
+    raise SystemExit('ground / trees stage failed to cook')
 ground_layer = gl.stage().Flatten(); trees_layer = tl.stage().Flatten()
 # distant city near the map: our own houses, simplified (lod_kit.py), one prototype per design (PointInstancer)
 lod_layer = None
