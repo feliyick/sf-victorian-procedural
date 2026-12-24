@@ -31,6 +31,7 @@ SEED_FILES = ['scene.usd', 'scene_fog.usda', 'scene_traffic.usda', 'traffic.usd'
 def skip(rel):
     if any(fnmatch.fnmatch(os.path.basename(rel), p) for p in SKIP): return True
     parts = rel.split(os.sep)
+    if any(d in ('backup', 'debug', '__pycache__') for d in parts[:-1]): return True   # e.g. otls/backup/*.hdanc
     if parts[0] == 'third_party': return not rel.endswith('.md')          # credits only: the built props are in isaac_export
     if parts[0] == 'materials':                                            # the builders + the current versions only
         keep = ('house_materials_v16.mtlx', 'house_materials_v21.mtlx', 'house_materials_v21_isaac.mtlx', 'mdl_isaac_v21')
