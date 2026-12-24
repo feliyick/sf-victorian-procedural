@@ -203,13 +203,16 @@ for f in range(NF + 1):
         else:
             stop_at = min(nxt if nxt is not None else 1e9, limit)
             dist = stop_at - c['s']
-            if nxt is not None and nxt - c['s'] < 0.8 and c['vel'] < 1.2 and nxt <= limit:
-                c['s'], c['vel'], c['waiting'] = nxt, 0.0, c['wait']               # at the stop line
+            if nxt is not None and nxt - c['s'] < 0.02 and nxt <= limit:
+                c['s'], c['vel'], c['waiting'] = nxt, 0.0, c['wait']               # at the stop line (< 2 cm left)
             elif dist < c['vel'] ** 2 / (2 * A_DEC) + 1.0:
-                c['vel'] = max(0.0 if dist < 0.3 else 0.8, c['vel'] - A_DEC * dt)
+                # brake along v = sqrt(2 a d) so the car arrives at the line itself (it used to creep at 0.8 m/s and then
+                # snap up to 0.8 m forward in one frame)
+                ease = min(0.8, math.sqrt(2 * A_DEC * max(dist, 0.0)))
+                c['vel'] = max(0.0 if dist < 0.02 else ease, c['vel'] - A_DEC * dt)
             else:
                 c['vel'] = min(c['v'], c['vel'] + A_ACC * dt)
-            c['s'] = min(c['s'] + c['vel'] * dt, max(c['s'], limit))
+            c['s'] = min(c['s'] + c['vel'] * dt, max(c['s'], limit), nxt if nxt is not None else 1e9)   # never past an undone stop
         if c['s'] >= S[-1] - 0.5:                                          # map edge: start the street again
             behind = [o['s'] for o in cars if o is not c and o['chain'] == c['chain']]
             if not behind or min(behind) > GAP + 1.0:
