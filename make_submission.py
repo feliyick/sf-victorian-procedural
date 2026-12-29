@@ -25,7 +25,7 @@ DIRS = ['otls', 'vex', 'third_party', 'materials', 'isaac_export/houses', 'isaac
 SKIP = ['patch_*.py', 'dump_*_debug.py', '*.pyc', '.DS_Store', '*_HANDOFF.md', 'CLAUDE.local.md', 'WEBSITE_UPDATE_PLAN.md',
         'CASE_STUDY_DRAFT.md']
 SEED_FILES = ['scene.usd', 'scene_fog.usda', 'scene_traffic.usda', 'traffic.usd', 'wind.usd', 'walk_surface.usd',
-              'walk_surface.json', 'robot_routes.json', 'addresses.json', 'manifest.json', 'people.json',
+              'walk_surface.json', 'robot_routes.json', 'addresses.json', 'stoops.json', 'manifest.json', 'people.json',
               'people_commands.txt']
 
 def skip(rel):
