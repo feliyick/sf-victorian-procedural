@@ -54,3 +54,4 @@ third_party/**/usd/
 materials/skies_photo/*.exr
 materials/skies_clouds/*.exr
 submission/
+isaac_export_tests/

@@ -170,6 +170,48 @@ geo.setPrimStringAttribValues("tex", tx); geo.setPrimStringAttribValues("role", 
     uni = g.createNode('attribpromote', 'cd_per_face'); uni.setInput(0, clean)
     uni.parm('inname').set('Cd'); uni.parm('inclass').set(3); uni.parm('outclass').set(1); uni.parm('method').set(2)
     clean = uni
+    # keep only the outer shell: a face goes if none of 96 rays from it escapes the car, or if another surface lies
+    # within 6 mm on its outer side. Inner door skins and doubled
+    # body layers a few mm behind the paint z-fight in Isaac's realtime renderer (blocky black / white camouflage);
+    # Karma ray-traces the nearest hit and never showed them. The cabin behind the dark glass goes too.
+    shell = g.createNode('attribwrangle', 'outer_shell'); shell.setInput(0, uni); shell.setInput(1, uni)
+    shell.parm('class').set(1)
+    shell.parm('snippet').set('''
+// rays from the face: count escapes on each side of it (front = along the normal)
+vector n = prim_normal(0, @primnum, 0.33, 0.33);
+int esc_f = 0, esc_b = 0;
+for (int i = 0; i < 96; i++) {
+    vector2 u = set(float(rand(i * 2.17 + 0.5)), float(rand(i * 5.31 + 1.7)));
+    vector d = sample_direction_uniform(u);
+    vector pos, uvw;
+    // start 7 mm out, past a coincident layer (that pair is handled below)
+    if (intersect(1, v@P + d * 0.007, d * 20.0, pos, uvw) < 0) { if (dot(d, n) > 0) esc_f++; else esc_b++; }
+}
+if (esc_f + esc_b == 0) { removeprim(0, @primnum, 1); return; }      // hidden inside the car
+// covered: another surface within 6 mm on the outside of this face (a doubled layer that would z-fight)
+vector o = esc_f >= esc_b ? n : -n;
+// tested at 4 points over the face (near each corner and the centre): a big triangle under a layer with gaps
+// is only partly covered and has to stay
+vector2 at[] = array(set(0.1, 0.1), set(0.8, 0.1), set(0.1, 0.8), set(0.33, 0.33));
+int covered = 1, h = -1, mutual = 1;
+for (int k = 0; k < 4 && covered; k++) {
+    vector q = primuv(0, "P", @primnum, set(at[k].x, at[k].y, 0));
+    vector pos, uvw;
+    int hk = intersect(1, q + o * 1e-4, o * 0.006, pos, uvw);
+    if (hk < 0) { covered = 0; break; }
+    h = hk;
+    // two layers that cover each other (near-coincident)?
+    vector pos2, uvw2;
+    if (intersect(1, pos + o * 1e-4, o * 0.006, pos2, uvw2) != @primnum) mutual = 0;
+}
+if (covered) {
+    // near-coincident pair: keep exactly one, the paint if only one is paint, else the lower prim number
+    int me_p = s@material == "car_paint", it_p = prim(1, "material", h) == "car_paint";
+    int keep = mutual && (me_p != it_p ? me_p : @primnum < h);
+    if (!keep) removeprim(0, @primnum, 1);
+}
+''')
+    clean = shell
     os.makedirs(OUT, exist_ok=True)
     rng = __import__('random').Random(1000 + idx)
     files = []
