@@ -537,6 +537,48 @@ for path, cls in (('/World/content/ground/road', 'road'), ('/World/content/stree
     if not p: continue
     for q in Usd.PrimRange(p):
         if q.GetTypeName() in ('Mesh', 'PointInstancer'): label(q, cls)
+# real grass where the robot sees it up close: 1 m tiles of Poly Haven Bermuda grass (plant_kit.py ph_lawn_<k>.usd)
+# on lawn within 2 m of a sidewalk or park path, tilted to the ground, PointInstancer (thousands, light prototypes)
+_lawn_files = [f for f in ('ph_lawn_0.usd', 'ph_lawn_1.usd', 'ph_lawn_2.usd') if os.path.exists(os.path.join(SHARED, 'props', f))]
+if _lawn_files:
+    lm = tmp.createNode('merge', 'lawn_src'); [lm.setInput(i, n) for i, n in enumerate((keepg, yd, bfa))]
+    lk = tmp.createNode('attribwrangle', 'lawn_only'); lk.setInput(0, lm); lk.parm('class').set(1)
+    lk.parm('snippet').set('if (s@material != "lawn") removeprim(0, @primnum, 1);')
+    ek = tmp.createNode('attribwrangle', 'walk_edges'); ek.setInput(0, sw); ek.parm('class').set(1)
+    ek.parm('snippet').set('if (!(inprimgroup(0, "sidewalk", @primnum) || inprimgroup(0, "park_paths", @primnum))) removeprim(0, @primnum, 1);')
+    sc_ = tmp.createNode('scatter::2.0', 'lawn_scatter'); sc_.setInput(0, lk)
+    for k_, v_ in (('forcetotal', 0), ('densityscale', 2.5), ('relaxiterations', 3), ('useprimnumattrib', 1), ('seed', float(a.seed)),
+                   ('emergencylimit', 3000000)):
+        sc_.parm(k_).set(v_)
+    lf_ = tmp.createNode('attribwrangle', 'lawn_tiles'); lf_.setInput(0, sc_); lf_.setInput(1, ek); lf_.setInput(2, lk); lf_.parm('class').set(2)
+    lf_.parm('snippet').set('''
+int sp; vector uv;
+float d = xyzdist(1, v@P, sp, uv);
+if (d > 2.0 || d < 0.05) { removepoint(0, @ptnum); return; }
+vector n = prim_normal(2, i@sourceprim, 0.5, 0.5); if (n.y < 0) n = -n;
+vector4 tilt = dihedral({0, 1, 0}, n);
+p@orient = qmultiply(tilt, quaternion(float(rand(@ptnum * 3.1 + 7)) * 6.2832, {0, 1, 0}));
+i@proto = int(rand(@ptnum * 1.7 + 2) * %d) %% %d;
+f@pscale = fit01(float(rand(@ptnum * 5.3 + 1)), 0.85, 1.2);
+v@P += n * 0.005;
+''' % (len(_lawn_files), len(_lawn_files)))
+    _lg = lf_.geometry()
+    if lf_.errors(): raise SystemExit('lawn grass: %s' % (lf_.errors(),))
+    _pts = _lg.points()
+    if _pts:
+        li = UsdGeom.PointInstancer.Define(sc, '/World/content/lawn_grass/instancer')
+        protos = []
+        for k_, f_ in enumerate(_lawn_files):
+            pp_ = sc.DefinePrim('/World/content/lawn_grass/instancer/Prototypes/lawn_%d' % k_, 'Xform')
+            pp_.GetReferences().AddReference('../props/' + f_)
+            protos.append(pp_.GetPath())
+        li.CreatePrototypesRel().SetTargets(protos)
+        li.CreatePositionsAttr(Vt.Vec3fArray([Gf.Vec3f(*p_.position()) for p_ in _pts]))
+        li.CreateOrientationsAttr(Vt.QuathArray([Gf.Quath(q_[3], q_[0], q_[1], q_[2]) for q_ in (p_.attribValue('orient') for p_ in _pts)]))
+        li.CreateScalesAttr(Vt.Vec3fArray([Gf.Vec3f(*(p_.attribValue('pscale'),) * 3) for p_ in _pts]))
+        li.CreateProtoIndicesAttr(Vt.IntArray([p_.attribValue('proto') for p_ in _pts]))
+        label(li.GetPrim(), 'vegetation')
+        print('lawn grass: %d tiles of %d kinds' % (len(_pts), len(_lawn_files)), flush=True)
 for q in sc.Traverse():                                  # ground, streets, backdrop: double-sided like Karma (see export_asset)
     if q.GetTypeName() == 'Mesh': UsdGeom.Mesh(q).CreateDoubleSidedAttr(True)
 UsdGeom.Xform.Define(sc, '/World/content/houses')

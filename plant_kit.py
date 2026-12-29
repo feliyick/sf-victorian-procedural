@@ -321,5 +321,49 @@ for k in range(4):
         veg += place(pp, (x, 0.0, z), r.uniform(0, 6.3), fit_inside(pp, sz, 0.35, 0.35, 0.25) if is_weed else r.uniform(2.5, 4.0))
     INFO['ph_well_%d.usd' % k] = write('ph_well_%d.usd' % k, [('vegetation_000/geo', 'vegetation', veg)], {'type': 'well_greens', 'kind': k})
 
+# ---------------------------------------------------------------- lawn tiles (1 m square of grass blades)
+# A flat procedural lawn reads as green carpet at robot eye height. These tiles are instanced (PointInstancer) on the
+# strip of lawn next to sidewalks and park paths, where the robot's camera sees grass up close; further out the lawn
+# material carries it. Procedural blades, not the scanned cards: one thin tapered triangle each (5-11 cm, leaning),
+# normals straight up so they shade like the ground they grow from, the project's own 'lawn' material (MDL in Isaac,
+# MaterialX in Karma) coloured per blade. No textures or cut-outs, ~2.5k triangles a tile. k = 0..2: thin .. thick.
+def lawn_tile(fname, n, seed):
+    r = np.random.default_rng(seed)
+    base = np.c_[r.uniform(-0.5, 0.5, n), np.zeros(n), r.uniform(-0.5, 0.5, n)]
+    h = r.uniform(0.05, 0.11, n) * np.where(r.random(n) < 0.06, 1.6, 1.0)              # a few long blades
+    w = r.uniform(0.0035, 0.007, n)
+    a = r.uniform(0, 2 * np.pi, n); side = np.c_[np.cos(a), np.zeros(n), np.sin(a)]
+    lean = np.c_[-np.sin(a), np.zeros(n), np.cos(a)] * (r.uniform(-0.35, 0.35, n) * h)[:, None]
+    tip = base + lean + np.c_[np.zeros(n), h, np.zeros(n)]
+    P = np.stack([base - side * w[:, None] / 2, base + side * w[:, None] / 2, tip], 1).reshape(-1, 3)
+    lush, deep, dry = np.array([0.105, 0.20, 0.045]), np.array([0.06, 0.13, 0.03]), np.array([0.28, 0.25, 0.11])
+    t = r.random(n)[:, None]; cd = lush * (1 - t) + deep * t
+    d = r.random(n) < 0.08; cd[d] = cd[d] * 0.4 + dry * 0.6                              # dry / straw blades
+    st = Usd.Stage.CreateNew(os.path.join(PROPS, fname))
+    UsdGeom.SetStageUpAxis(st, UsdGeom.Tokens.y); UsdGeom.SetStageMetersPerUnit(st, 1.0)
+    root = UsdGeom.Xform.Define(st, '/prop'); st.SetDefaultPrim(root.GetPrim()); Usd.ModelAPI(root).SetKind(Kind.Tokens.component)
+    UsdGeom.Xform.Define(st, '/prop/vegetation_000')
+    m = UsdGeom.Mesh.Define(st, '/prop/vegetation_000/geo')
+    m.CreatePointsAttr(Vt.Vec3fArray.FromNumpy(P.astype(np.float32)))
+    m.CreateFaceVertexCountsAttr(Vt.IntArray([3] * n)); m.CreateFaceVertexIndicesAttr(Vt.IntArray(list(range(3 * n))))
+    m.CreateNormalsAttr(Vt.Vec3fArray([Gf.Vec3f(0, 1, 0)] * (3 * n))); m.SetNormalsInterpolation('faceVarying')
+    m.CreateSubdivisionSchemeAttr('none'); m.CreateDoubleSidedAttr(True)
+    m.CreateDisplayColorPrimvar(UsdGeom.Tokens.uniform).Set(Vt.Vec3fArray.FromNumpy(cd.astype(np.float32)))
+    sub = UsdGeom.Subset.CreateGeomSubset(m, 'material_lawn', UsdGeom.Tokens.face, Vt.IntArray(list(range(n))), 'materialBind', UsdGeom.Tokens.partition)
+    mat = UsdShade.Material.Define(st, '/prop/Looks/lawn'); sh = UsdShade.Shader.Define(st, '/prop/Looks/lawn/Shader')
+    sh.SetSourceAsset(Sdf.AssetPath('../materials/mdl/lawn.mdl'), 'mdl'); sh.SetSourceAssetSubIdentifier('lawn', 'mdl')
+    out = sh.CreateOutput('out', Sdf.ValueTypeNames.Token)
+    for o in ('Surface', 'Displacement', 'Volume'): getattr(mat, 'Create%sOutput' % o)('mdl').ConnectToSource(out)
+    UsdShade.MaterialBindingAPI.Apply(sub.GetPrim()).Bind(mat)
+    vg = st.GetPrimAtPath('/prop/vegetation_000/geo')
+    vg.AddAppliedSchema('SemanticsLabelsAPI:class'); vg.CreateAttribute('semantics:labels:class', Sdf.ValueTypeNames.TokenArray).Set(['vegetation'])
+    st.GetRootLayer().Save()
+    print('%-22s %6d tris' % (fname, n), flush=True)
+    return {'type': 'lawn_tile', 'size': [1.0, float(h.max()), 1.0], 'tris': int(n)}
+for k in range(3):
+    f = 'ph_lawn_%d.usd' % k
+    if os.path.exists(os.path.join(PROPS, f)): os.remove(os.path.join(PROPS, f))
+    INFO[f] = lawn_tile(f, [1800, 2500, 3200][k], 300 + k)
+
 json.dump(INFO, open(os.path.join(HERE, 'library', 'props', 'plant_kit.json'), 'w'), indent=1)
 print(json.dumps({'assets': len(INFO), 'tris': sum(v['tris'] for v in INFO.values())}))

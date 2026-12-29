@@ -7,8 +7,8 @@ and uses its input paintcolour_13_default, so every car file sets that input on 
 to the mean displayColor of its paint faces (area-weighted, linear; dirt and the model's texture tone are kept as
 one overall tint). Karma's MaterialX still reads displayColor per face.
 
-Also drops each car mesh's authored normals (subdivisionScheme none): Isaac RTX shaded the imported glTF normals as
-black / white panels (the remaining "camouflage"); without them RTX computes its own and the paint is even.
+Normals: car_kit.py now writes its own (every face turned outward, 45-degree hard edges). drop_normals() is kept for
+testing only: the imported glTF normals shaded black / white panels in Isaac RTX.
 
     hython car_paint_const.py                    # patch isaac_export/props/car_m*.usd in place (re-runnable)
     from car_paint_const import bake; bake(stage, '/prop')      # inside export_neighbourhood_isaac.py export_asset
@@ -40,7 +40,6 @@ def bake(stage, root='/prop', model=None):
     import numpy as np
     sh = stage.GetPrimAtPath(root + '/Looks/car_paint/Shader')
     if not sh: return None
-    drop_normals(stage, root)
     if model is None:
         m = re.search(r'car_m(\d+)_c\d+', stage.GetRootLayer().identifier); model = int(m.group(1)) if m else -1
     if model in BAKED_MODELS:

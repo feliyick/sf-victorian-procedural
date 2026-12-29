@@ -169,6 +169,11 @@ geo.setPrimStringAttribValues("tex", tx); geo.setPrimStringAttribValues("role", 
     # point number, so per-corner colours land on the wrong faces (black / white camouflage on the body panels)
     uni = g.createNode('attribpromote', 'cd_per_face'); uni.setInput(0, clean)
     uni.parm('inname').set('Cd'); uni.parm('inclass').set(3); uni.parm('outclass').set(1); uni.parm('method').set(2)
+    # metal (rims, chrome, lamps) and plastic trim no brighter than silver (linear 0.35): some models ship white-painted
+    # rims (the Volvo) or stray white / cyan trim, which read as glowing white at street level
+    sil = g.createNode('attribwrangle', 'metal_silver'); sil.setInput(0, uni); sil.parm('class').set(1)
+    sil.parm('snippet').set('if (s@material == "metal" || s@material == "car_plastic") { float l = luminance(v@Cd); if (l > 0.35) v@Cd *= 0.35 / l; }')
+    uni = sil
     clean = uni
     # keep only the outer shell: a face goes if none of 96 rays from it escapes the car, or if another surface lies
     # within 6 mm on its outer side. Inner door skins and doubled
@@ -190,6 +195,7 @@ for (int i = 0; i < 96; i++) {
 if (esc_f + esc_b == 0) { removeprim(0, @primnum, 1); return; }      // hidden inside the car
 // covered: another surface within 6 mm on the outside of this face (a doubled layer that would z-fight)
 vector o = esc_f >= esc_b ? n : -n;
+i@flip = esc_b > esc_f;      // faces the inside of the car: reversed below so every kept face points out
 // tested at 4 points over the face (near each corner and the centre): a big triangle under a layer with gaps
 // is only partly covered and has to stay
 vector2 at[] = array(set(0.1, 0.1), set(0.8, 0.1), set(0.1, 0.8), set(0.33, 0.33));
@@ -211,6 +217,14 @@ if (covered) {
     if (!keep) removeprim(0, @primnum, 1);
 }
 ''')
+    # every kept face points outward, then our own normals with hard edges kept (45 degree cusp). The glTF normals of
+    # inward-wound panels shaded black / white in Isaac RTX, and renderer-computed normals smeared light across sharp
+    # lips (white patches inside the wheel arches).
+    rev = g.createNode('reverse', 'face_out'); rev.setInput(0, shell); rev.parm('group').set('@flip==1')
+    nrm = g.createNode('normal', 'hard_edges'); nrm.setInput(0, rev)
+    nrm.parm('type').set(1); nrm.parm('cuspangle').set(45.0)
+    tidy = g.createNode('attribdelete', 'drop_flip'); tidy.setInput(0, nrm); tidy.parm('primdel').set('flip')
+    shell = tidy
     clean = shell
     # every paint slot of a model had byte-identical points: Isaac RTX shared them between the 8 files and showed
     # whole panels in a sibling's colour (a red car with a black and a white door). A tiny per-slot lift (0.1-0.8 mm)

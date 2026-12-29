@@ -1112,7 +1112,8 @@ for (int pr = 0; pr < nprimitives(0) && pr < 40000; pr++) {
     vector Y1 = point(0, "P", yp[1]), B1 = point(0, "P", yp[2]), B0 = point(0, "P", yp[3]);
     int lid = prim(0, "lot_id", pr);
     float rc = rr(SEED, 7100 + lid);
-    vector fcol = pow(rc < 0.45 ? {0.47, 0.34, 0.25} : (rc < 0.8 ? {0.55, 0.53, 0.49} : {0.36, 0.28, 0.21}), 2.2);
+    // sRGB: hbox() converts to linear (a pow here as well made every fence 4-10x too dark)
+    vector fcol = rc < 0.45 ? {0.52, 0.38, 0.27} : (rc < 0.8 ? {0.58, 0.55, 0.50} : {0.42, 0.32, 0.24});
     vector EA[] = array(B1, Y1), EB[] = array(B0, B1);                      // back edge, right side
     for (int ed = 0; ed < 2; ed++) {
         vector A = EA[ed], B = EB[ed]; A.y = 0; B.y = 0;
@@ -1125,8 +1126,20 @@ for (int pr = 0; pr < nprimitives(0) && pr < 40000; pr++) {
             vector P0 = A + e * t0, P1 = A + e * t1;
             float g0 = gh(P0.x, P0.z, hx, hz, hh, hr, tx, tz), g1 = gh(P1.x, P1.z, hx, hz, hh, hr, tx, tz);
             float yb = min(g0, g1) - 0.05, yt = max(g0, g1) + 1.75;
-            hbox(P0, e, nr, 0.0, t1 - t0, -0.012, 0.012, yb, yt, "fences", "siding", fcol, 38);
-            hbox(P0, e, nr, -0.045, 0.045, -0.06, 0.06, yb, yt + 0.06, "fences", "siding", fcol * 0.85, 38);
+            // vertical boards (14 cm, 8 mm gaps), each its own weathered shade and a cm or two off level, on two
+            // rails behind; one slab per panel read as a dark wall
+            float gmin = min(g0, g1);
+            int nb = max(1, int(floor((t1 - t0) / 0.148)));
+            float bstep = (t1 - t0) / nb;
+            for (int b = 0; b < nb && b < 40; b++) {
+                float j = rr(SEED, 7300 + lid * 977 + ed * 131 + k * 41 + b);
+                vector bc = fcol * fit01(j, 0.78, 1.15) * fit01(rr(SEED, 7400 + lid * 53 + b), 0.95, 1.05);
+                hbox(P0, e, nr, b * bstep + 0.004, (b + 1) * bstep - 0.004, -0.01, 0.01, yb, yt + (j - 0.5) * 0.025,
+                     "fences", "trim", bc, 38);
+            }
+            hbox(P0, e, nr, 0.0, t1 - t0, 0.01, 0.048, gmin + 0.28, gmin + 0.37, "fences", "trim", fcol * 0.8, 38);
+            hbox(P0, e, nr, 0.0, t1 - t0, 0.01, 0.048, yt - 0.36, yt - 0.27, "fences", "trim", fcol * 0.8, 38);
+            hbox(P0, e, nr, -0.045, 0.045, -0.045, 0.075, yb, yt + 0.05, "fences", "trim", fcol * 0.72, 38);
         }
         nfence++;
     }
