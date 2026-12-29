@@ -212,6 +212,11 @@ if (covered) {
 }
 ''')
     clean = shell
+    # every paint slot of a model had byte-identical points: Isaac RTX shared them between the 8 files and showed
+    # whole panels in a sibling's colour (a red car with a black and a white door). A tiny per-slot lift (0.1-0.8 mm)
+    # makes each file's geometry its own.
+    uniq = g.createNode('xform', 'slot_unique'); uniq.setInput(0, shell)
+    clean = uniq
     os.makedirs(OUT, exist_ok=True)
     rng = __import__('random').Random(1000 + idx)
     files = []
@@ -219,6 +224,7 @@ if (covered) {
         col = SLOTS[slot] or (ALT6[rng.randrange(len(ALT6))] if slot == 6 else ALT7[rng.randrange(len(ALT7))])
         dirt = [0.05, 0.35, 0.15, 0.6, 0.25, 0.1, 0.45, 0.3][slot]
         bk.parmTuple('paint').set(col); bk.parm('dirt').set(dirt); bk.parm('seed').set(slot * 3.7 + idx)
+        uniq.parmTuple('t').set((0.0, 0.0001 * (slot + 1), 0.0))
         geo = clean.geometry()
         if clean.errors() or bk.errors(): raise SystemExit('%s: %s %s' % (car['name'], bk.errors(), clean.errors()))
         fn = 'car_m%d_c%d.bgeo.sc' % (idx, slot)
