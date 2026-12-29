@@ -97,6 +97,7 @@ Output per seed, `isaac_export/sf_seed<N>/` (Z-up, metersPerUnit 1, 60 fps):
 | `make_seed.py`, `make_submission.py` | one seed end to end; pack seeds + assets + docs into one zip (`--dry-run` lists it) |
 | `label_preview.py`, `label_decode.py` | free local preview of synthetic-data labels (Karma flat-colour passes from the same `semantics:labels:class` Replicator reads): class + instance maps and COCO boxes per frame |
 | `stoops_export.py` | every address's front stoop as built (steps, riser heights, tread, width, climb, rail, foot / landing positions and facing in stage metres) → `stoops.json` per seed + `stoops_summary.json`, for training a stair-climbing robot |
+| `scene_controls.py` | change an exported seed without Houdini (any Python with pxr, incl. Isaac Sim): time of day, fog, sky / sun exposure, traffic and wind on/off, share of parked cars, car paint reshuffle, share of trees, lit rooms, porch lights, robot camera height, all from a control seed → one `controls_<name>.usda` over the export; `apply(stage, settings)` does the same live in an open stage |
 
 Third-party assets: Poly Haven plants and skies (CC0) and car models (CC BY 4.0, attribution in
 `third_party/cars/CREDITS.md`); each folder in `third_party/` has its `CREDITS.md`.
