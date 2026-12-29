@@ -22,6 +22,7 @@ ap.add_argument('--eye', type=float, nargs=3)
 ap.add_argument('--target', type=float, nargs=3)
 ap.add_argument('--focal', type=float, default=18.0, help='mm on a 36 mm aperture (with --eye)')
 ap.add_argument('--out', required=True)
+ap.add_argument('--dir', default='', help='export folder to render instead of isaac_export/sf_seed<N> (e.g. a parameter variant)')
 ap.add_argument('--mtlx', default=os.path.join(HERE, 'materials', 'house_materials_v23.mtlx'))
 ap.add_argument('--res', type=int, nargs=2, default=(1280, 720))
 ap.add_argument('--spp', type=int, default=48)
@@ -47,7 +48,7 @@ if a.sky_set:
                                          old[tod]['mean_luminance'] / new[tod]['mean_luminance'])
 import hou
 
-scene = os.path.join(HERE, 'isaac_export', 'sf_seed%d' % a.seed, a.entry)
+scene = os.path.join(os.path.abspath(a.dir) if a.dir else os.path.join(HERE, 'isaac_export', 'sf_seed%d' % a.seed), a.entry)
 hou.setFps(60)                                  # the export's timeCodesPerSecond: frame N = time code N
 _man = os.path.join(os.path.dirname(scene), 'manifest.json')
 ROOMGLOW = json.load(open(_man)).get('room_glow_by_time_of_day', {}) if os.path.exists(_man) else {}

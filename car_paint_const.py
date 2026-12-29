@@ -7,6 +7,9 @@ and uses its input paintcolour_13_default, so every car file sets that input on 
 to the mean displayColor of its paint faces (area-weighted, linear; dirt and the model's texture tone are kept as
 one overall tint). Karma's MaterialX still reads displayColor per face.
 
+Also drops each car mesh's authored normals (subdivisionScheme none): Isaac RTX shaded the imported glTF normals as
+black / white panels (the remaining "camouflage"); without them RTX computes its own and the paint is even.
+
     hython car_paint_const.py                    # patch isaac_export/props/car_m*.usd in place (re-runnable)
     from car_paint_const import bake; bake(stage, '/prop')      # inside export_neighbourhood_isaac.py export_asset
 """
@@ -20,12 +23,24 @@ _KIT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'car_kit.py')
 BAKED_MODELS = {i for i, l in enumerate(l for l in open(_KIT) if l.strip().startswith('dict(uid=')) if "baked=['" in l}
 
 
+def drop_normals(stage, root='/prop'):
+    """remove authored normals from every mesh under root; the renderer computes them (tested clean in Isaac RTX)"""
+    from pxr import Usd, UsdGeom
+    for p in Usd.PrimRange(stage.GetPrimAtPath(root)):
+        if p.GetTypeName() != 'Mesh': continue
+        for nm in ('normals', 'primvars:normals', 'primvars:normals:indices'):
+            a = p.GetAttribute(nm)
+            if a and a.HasAuthoredValue(): p.RemoveProperty(nm)
+        UsdGeom.Mesh(p).CreateSubdivisionSchemeAttr().Set('none')
+
+
 def bake(stage, root='/prop', model=None):
     """set the car_paint shader's colour input from the paint faces; returns the colour or None (not a car)"""
     from pxr import Usd, UsdGeom, UsdShade, Sdf, Gf
     import numpy as np
     sh = stage.GetPrimAtPath(root + '/Looks/car_paint/Shader')
     if not sh: return None
+    drop_normals(stage, root)
     if model is None:
         m = re.search(r'car_m(\d+)_c\d+', stage.GetRootLayer().identifier); model = int(m.group(1)) if m else -1
     if model in BAKED_MODELS:
