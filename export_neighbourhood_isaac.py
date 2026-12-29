@@ -27,7 +27,7 @@ ap.add_argument('--seed', type=int, default=4)
 ap.add_argument('--out', default=None)
 ap.add_argument('--mtlx', default=os.path.join(HERE, 'materials', 'house_materials_v23_isaac.mtlx'),
                 help='the MaterialX the MDL was generated from (build_materials.py --isaac: dimmer room boxes, sheer as transmission)')
-ap.add_argument('--mdl', default=os.path.join(HERE, 'materials', 'mdl_isaac_v23'),
+ap.add_argument('--mdl', default=os.path.join(HERE, 'materials', 'mdl_isaac_v24'),
                 help='Isaac-compatible MDL (materials/build_mdl.py --no-support --isaac-compat, MaterialX 1.39.5)')
 ap.add_argument('--sky', default='photo', choices=('photo', 'clouds', 'gradient'),
                 help='dome sky set: photo = CC0 Poly Haven pure skies (materials/make_photo_skies.py; sun clamped, dome turned '
@@ -166,6 +166,10 @@ def export_asset(src_file, dst_file, root):
                     UsdShade.Shader(st.GetPrimAtPath(R + '/Looks/room/Shader')).CreateInput(   # asset default = dusk level;
                         ROOM_EMISSION, Sdf.ValueTypeNames.Float).Set(a.room_glow * 0.6)        # plain builds vary it per variant
             UsdShade.MaterialBindingAPI.Apply(p).Bind(made[mat])
+    if 'car_paint' in made:                        # MDL v24: each car file's paint colour lives in its own material
+        import car_paint_const
+        mm = re.search(r'car_m(\d+)_c\d+', os.path.basename(src_file))
+        car_paint_const.bake(st, R, int(mm.group(1)) if mm else -1)
     src = st.Flatten()
     lay = Sdf.Layer.CreateNew(dst_file)
     Sdf.CopySpec(src, R, lay, R)
