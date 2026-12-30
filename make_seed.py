@@ -8,6 +8,7 @@ Steps (each a separate hython process, stops at the first failure):
   2. export_neighbourhood_isaac.py   Isaac Sim stage                   -> isaac_export/sf_seedN/scene.usd (+ scene_fog.usda)
   3. export_walk_surface.py   robot walk surface                    -> isaac_export/sf_seedN/walk_surface.usd/.json
   4. traffic_people.py        moving cars + pedestrian walks        -> traffic.usda, scene_traffic.usda, people.json
+  5. stoops_export.py         every front stoop measured as built   -> stoops.json
 Same seed + same --set values = the same neighbourhood. Prints one JSON summary line (for agents / batch runs).
 """
 import argparse, json, os, subprocess, sys, time
@@ -36,6 +37,7 @@ steps = [run('build_neighbourhood.py', '--seed', str(a.seed), *sum((['--set', kv
          run('export_walk_surface.py', '--seed', str(a.seed))]
 if not a.no_traffic:
     steps.append(run('traffic_people.py', '--seed', str(a.seed), '--cars', str(a.cars), '--people', str(a.people)))
+steps.append(run('stoops_export.py', str(a.seed)))           # the export wipes the seed folder: re-measure the stoops
 out = os.path.join(HERE, 'isaac_export', 'sf_seed%d' % a.seed)
 print(json.dumps({'seed': a.seed, 'set': a.set, 'out': out, 'entry': 'scene_traffic.usda' if not a.no_traffic else 'scene.usd',
                   'steps': steps}))
