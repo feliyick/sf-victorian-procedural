@@ -172,7 +172,9 @@ geo.setPrimStringAttribValues("tex", tx); geo.setPrimStringAttribValues("role", 
     # metal (rims, chrome, lamps) and plastic trim no brighter than silver (linear 0.35): some models ship white-painted
     # rims (the Volvo) or stray white / cyan trim, which read as glowing white at street level
     sil = g.createNode('attribwrangle', 'metal_silver'); sil.setInput(0, uni); sil.parm('class').set(1)
-    sil.parm('snippet').set('if (s@material == "metal" || s@material == "car_plastic") { float l = luminance(v@Cd); if (l > 0.35) v@Cd *= 0.35 / l; }')
+    sil.parm('snippet').set('if (s@material == "metal" || s@material == "car_plastic") { float l = luminance(v@Cd); if (l > 0.35) v@Cd *= 0.35 / l; }\n'
+                            '// plastic trim is black / grey: stray teal and orange source colours read as painted lines in Isaac\n'
+                            'if (s@material == "car_plastic") v@Cd = lerp(v@Cd, set(1, 1, 1) * luminance(v@Cd), 0.9);')
     uni = sil
     clean = uni
     # keep only the outer shell: a face goes if none of 96 rays from it escapes the car, or if another surface lies
