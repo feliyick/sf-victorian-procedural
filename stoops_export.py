@@ -127,6 +127,12 @@ if __name__ == '__main__':
         r = seed_stoops(sd); allr += r
         fl = [x for x in r if x['steps']]
         print('seed %d: %d addresses, %d with a flight' % (sd, len(r), len(fl)), flush=True)
+    # summary over every seed measured so far (make_seed runs this for one seed at a time)
+    import glob
+    allr, seeds = [], []
+    for f in sorted(glob.glob(os.path.join(HERE, 'isaac_export', 'sf_seed*', 'stoops.json'))):
+        d = json.load(open(f)); seeds.append(d['seed']); allr += d['stoops']
+    seeds.sort()
     fl = [x for x in allr if x['steps']]
     summ = dict(seeds=seeds, addresses=len(allr), with_flight=len(fl))
     for k in ('steps', 'riser_h', 'tread', 'width', 'climb'):
